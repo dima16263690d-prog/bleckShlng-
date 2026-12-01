@@ -400,7 +400,7 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
         // Native water/lava blocks keep their registry IDs and metadata for
         // old-world compatibility. They are only scheduler handles: their
         // updateTick methods are transformed to call ModernFluidEngine.
-        if (host.getBlock() instanceof BlockStaticLiquid) {
+        if (host.getBlock() == Blocks.WATER || host.getBlock() == Blocks.LAVA) {
             FluidTickScheduler.schedule(world, blockPos, safeDelay);
             return;
         }

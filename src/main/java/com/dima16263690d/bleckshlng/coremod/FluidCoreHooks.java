@@ -24,6 +24,7 @@ public final class FluidCoreHooks {
     private static final Logger LOGGER = LogManager.getLogger("BleckShlng/Fluid");
     private static final int CAPTURED_WATER = 1;
     private static final int TARGET_WATERLOGGABLE = 1 << 1;
+    private static final int CANCELLED_STATIC_LIQUID_TICK = 1 << 2;
 
     private static final ThreadLocal<Deque<Integer>> WORLD_BLOCK_SET_CAPTURE =
             new ThreadLocal<Deque<Integer>>() {
@@ -63,6 +64,18 @@ public final class FluidCoreHooks {
                                 .canWaterlog(newState.getBlock());
                 IBlockState oldState = world.getBlockState(pos);
                 boolean capturedWater = false;
+
+                // Static vanilla source liquids use the persistent sidecar
+                // scheduler. Cancel that old source tick before the replacement
+                // block's own onBlockAdded hook schedules its next update.
+                if (oldState != null
+                        && (oldState.getBlock() == Blocks.WATER
+                        || oldState.getBlock() == Blocks.LAVA)
+                        && oldState.getBlock() != newState.getBlock()) {
+                    capture |= CANCELLED_STATIC_LIQUID_TICK;
+                    com.dima16263690d.bleckshlng.fluid.waterlogging.FluidTickScheduler
+                            .cancel(world, pos);
+                }
 
                 if (oldState != null && oldState.getMaterial() == Material.WATER) {
                     capturedWater = true;
@@ -130,6 +143,19 @@ public final class FluidCoreHooks {
 
         boolean capturedWater = (capture & CAPTURED_WATER) != 0;
         boolean targetCanWaterlog = (capture & TARGET_WATERLOGGABLE) != 0;
+        boolean staticTickCancelled = (capture & CANCELLED_STATIC_LIQUID_TICK) != 0;
+
+        if (!setSucceeded && staticTickCancelled && world != null && !world.isRemote
+                && pos != null && world.isBlockLoaded(pos)) {
+            // A rejected replacement leaves the original static source in
+            // place, so restore its pending modern update.
+            IBlockState unchanged = world.getBlockState(pos);
+            if (unchanged.getBlock() == Blocks.WATER || unchanged.getBlock() == Blocks.LAVA) {
+                com.dima16263690d.bleckshlng.fluid.core.ModernFluidEngine
+                        .scheduleFluidTick(world, pos);
+            }
+        }
+
         if (!setSucceeded || !capturedWater || world == null || world.isRemote
                 || pos == null || placedState == null || !world.isBlockLoaded(pos)) {
             return;

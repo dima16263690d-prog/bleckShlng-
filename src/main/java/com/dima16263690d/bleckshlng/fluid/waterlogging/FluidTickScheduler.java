@@ -9,6 +9,7 @@ import java.util.WeakHashMap;
 
 import net.minecraft.util.EnumFacing;
 import net.minecraft.block.BlockLiquid;
+import net.minecraft.init.Blocks;
 
 import com.dima16263690d.bleckshlng.BleckShlng;
 import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
@@ -183,7 +184,10 @@ public final class FluidTickScheduler {
             try {
                 net.minecraft.block.state.IBlockState state =
                         event.world.getBlockState(pos);
-                if (state.getBlock() instanceof BlockLiquid) {
+                if (state.getBlock() == Blocks.WATER
+                        || state.getBlock() == Blocks.FLOWING_WATER
+                        || state.getBlock() == Blocks.LAVA
+                        || state.getBlock() == Blocks.FLOWING_LAVA) {
                     ModernFluidEngine.tick(event.world, pos);
                 } else {
                     WaterloggedFluidHandler.tick(event.world, pos);

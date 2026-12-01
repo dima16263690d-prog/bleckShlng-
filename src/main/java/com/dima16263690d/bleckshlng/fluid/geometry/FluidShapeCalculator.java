@@ -18,6 +18,8 @@ import com.dima16263690d.bleckshlng.fluid.render.FluidOcclusionShapeAdapter;
 /** Reads actual collision boxes for fluid pass-through decisions. */
 public final class FluidShapeCalculator {
     private static final double EPSILON = 1.0E-5D;
+    private static final ThreadLocal<Boolean> RESOLVING_SNAPSHOT_STATE =
+            new ThreadLocal<Boolean>();
     private static final ThreadLocal<Deque<CollisionSnapshot>> COLLISION_SNAPSHOTS =
             new ThreadLocal<Deque<CollisionSnapshot>>() {
                 @Override
@@ -74,7 +76,7 @@ public final class FluidShapeCalculator {
      */
     public static IBlockState resolveSnapshotBlockState(World world, BlockPos pos,
                                                          IBlockState liveState) {
-        if (pos == null) {
+        if (pos == null || Boolean.TRUE.equals(RESOLVING_SNAPSHOT_STATE.get())) {
             return liveState;
         }
         Deque<CollisionSnapshot> snapshots = COLLISION_SNAPSHOTS.get();
@@ -84,8 +86,13 @@ public final class FluidShapeCalculator {
         }
         for (CollisionSnapshot snapshot : snapshots) {
             if (snapshot.world == world) {
-                IBlockState snapshotState = snapshot.access.getBlockState(pos);
-                return snapshotState == null ? liveState : snapshotState;
+                RESOLVING_SNAPSHOT_STATE.set(Boolean.TRUE);
+                try {
+                    IBlockState snapshotState = snapshot.access.getBlockState(pos);
+                    return snapshotState == null ? liveState : snapshotState;
+                } finally {
+                    RESOLVING_SNAPSHOT_STATE.remove();
+                }
             }
         }
         return liveState;
