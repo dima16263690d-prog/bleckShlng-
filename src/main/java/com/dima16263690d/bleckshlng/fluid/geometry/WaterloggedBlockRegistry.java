@@ -14,6 +14,7 @@ import net.minecraft.block.BlockTrapDoor;
 import net.minecraft.block.BlockWall;
 
 import com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable;
+import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
 
 /**
  * Java Edition 1.13.2 / Update Aquatic waterlogging set, mapped to the
@@ -35,8 +36,10 @@ public final class WaterloggedBlockRegistry {
             return false;
         }
 
-        // Extension point for mod blocks that provide their own adapter.
-        if (block instanceof IFluidWaterloggable) {
+        // Extension points: generic 1.18.2 LiquidBlockContainer adapters and
+        // water-only boolean WATERLOGGED adapters.
+        if (block instanceof IFluidContainerAdapter
+                || block instanceof IFluidWaterloggable) {
             return true;
         }
 
