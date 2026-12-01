@@ -13,9 +13,9 @@ import com.dima16263690d.bleckshlng.fluid.compatibility.IModernLiquidBlock;
  * Entry point for the modern liquid renderer injected at the head of
  * BlockRendererDispatcher.renderBlock.
  *
- * Native replacement liquids are rendered here before the dispatcher can
- * enter its legacy LIQUID -> BlockFluidRenderer path. The old renderer is
- * never invoked for an IModernLiquidBlock.
+ * Vanilla liquids are rendered here before the dispatcher enters the legacy
+ * LIQUID -> BlockFluidRenderer path. Fully occluded cells are handled too;
+ * fallback is reserved for invalid input or an actual rendering exception.
  */
 public final class FluidRenderHooks {
     private FluidRenderHooks() {

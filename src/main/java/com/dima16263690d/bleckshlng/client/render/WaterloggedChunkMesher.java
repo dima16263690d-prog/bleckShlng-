@@ -48,9 +48,10 @@ public final class WaterloggedChunkMesher {
         if (fluid == null) {
             return false;
         }
-        int before = buffer.getVertexCount();
         tessellate(access, state, pos, fluid, buffer);
-        return buffer.getVertexCount() > before;
+        // Zero vertices can mean fully occluded, not failed. Do not run
+        // the legacy renderer after a valid modern render decision.
+        return true;
     }
 
     /** Compatibility overload: legacy persistence is converted at the render boundary. */

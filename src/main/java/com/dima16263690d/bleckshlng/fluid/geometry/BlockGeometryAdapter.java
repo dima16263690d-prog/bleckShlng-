@@ -9,6 +9,7 @@ import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.block.material.Material;
 import net.minecraft.util.EnumFacing;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import com.dima16263690d.bleckshlng.fluid.waterlogging.ChunkFluidData;
@@ -28,7 +29,7 @@ public final class BlockGeometryAdapter {
         Block block = state.getBlock();
         if (material == fluidMaterial || material == Material.AIR) return false;
         if (fluidMaterial == Material.WATER && WaterloggedBlockRegistry.canWaterlog(block)) return false;
-        if (isNeverFluidContainer(block, material)) return true;
+        if (isExcludedFromGenericFluidStorage(block, material)) return true;
         return material.blocksMovement() && FluidShapeCalculator.fillsBlock(world, pos, state);
     }
 
@@ -63,7 +64,7 @@ public final class BlockGeometryAdapter {
             ChunkFluidData data = ChunkFluidData.get(world);
             return data != null && data.getWater(pos) == null;
         }
-        if (isNeverFluidContainer(targetBlock, targetMaterial)) {
+        if (isExcludedFromGenericFluidStorage(targetBlock, targetMaterial)) {
             return false;
         }
 
@@ -111,7 +112,7 @@ public final class BlockGeometryAdapter {
             return canFluidEnter(world, pos, state, fluidMaterial, EnumFacing.DOWN);
         }
 
-        if (isNeverFluidContainer(targetBlock, targetMaterial)) {
+        if (isExcludedFromGenericFluidStorage(targetBlock, targetMaterial)) {
             return false;
         }
 
@@ -121,15 +122,16 @@ public final class BlockGeometryAdapter {
         return !targetMaterial.blocksMovement();
     }
 
-    private static boolean isNeverFluidContainer(Block block, Material material) {
-        // FlowingFluid excludes doors, signs, ladders, sugar cane, portals
-        // and structure void from its generic replaceable-block path. Signs
-        // and ladders have already had their water-container rule checked.
-        return block instanceof BlockDoor
-                || block instanceof BlockSign
-                || block instanceof BlockLadder
-                || block == Blocks.REEDS || block == Blocks.WATERLILY
-                || material == Material.PORTAL
-                || material == Material.STRUCTURE_VOID;
+    static boolean isExcludedFromGenericFluidStorage(Block block, Material material) {
+        // FlowingFluid#canHoldFluid excludes doors, signs, ladders, sugar
+        // cane, bubble columns, portals and structure void. Signs and
+        // ladders have already had their water-container adapter checked.
+        // Keep the 1.12 water-lily exclusion to preserve legacy plant behavior.
+        ResourceLocation name = block == null ? null : Block.REGISTRY.getNameForObject(block);
+        boolean bubbleColumn = name != null && "minecraft:bubble_column".equals(name.toString());
+        return block instanceof BlockDoor || block instanceof BlockSign
+                || block instanceof BlockLadder || block == Blocks.REEDS
+                || block == Blocks.WATERLILY || bubbleColumn
+                || material == Material.PORTAL || material == Material.STRUCTURE_VOID;
     }
 }

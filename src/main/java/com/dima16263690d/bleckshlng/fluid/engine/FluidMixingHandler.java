@@ -1,5 +1,10 @@
 package com.dima16263690d.bleckshlng.fluid.engine;
 
+import com.dima16263690d.bleckshlng.fluid.core.Fluid;
+import com.dima16263690d.bleckshlng.fluid.core.FluidDirection;
+import com.dima16263690d.bleckshlng.fluid.core.FluidState;
+import com.dima16263690d.bleckshlng.fluid.core.Fluids;
+
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockLiquid;
 import net.minecraft.block.material.Material;
@@ -22,6 +27,15 @@ import com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper;
  */
 public final class FluidMixingHandler {
     private FluidMixingHandler() {
+    }
+
+    /** 1.18.2 LavaFluid#spreadTo downward water contact predicate. */
+    public static boolean shouldReactDownward(Fluid incoming, FluidDirection direction,
+                                              FluidState targetFluid) {
+        return incoming != null && incoming.isSame(Fluids.LAVA)
+                && direction == FluidDirection.DOWN
+                && targetFluid != null && !targetFluid.isEmpty()
+                && targetFluid.getType().isSame(Fluids.WATER);
     }
 
     /**

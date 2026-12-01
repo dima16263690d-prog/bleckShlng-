@@ -11,6 +11,7 @@ import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -37,6 +38,11 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
     private static final String ACCESS = "Lnet/minecraft/world/IBlockAccess;";
 
     private static final String TICK_DESC = "(" + WORLD + POS + STATE + RANDOM + ")V";
+    private static final String COLLISION_DESC = "(" + STATE + WORLD + POS
+            + "Lnet/minecraft/util/math/AxisAlignedBB;Ljava/util/List;" + ENTITY + "Z)V";
+    private static final String COLLISION_HOOK_DESC =
+            "(Lnet/minecraft/block/Block;" + STATE + WORLD + POS
+                    + "Lnet/minecraft/util/math/AxisAlignedBB;Ljava/util/List;" + ENTITY + "Z)Z";
     private static final String PLACED_DESC = "(" + WORLD + POS + STATE + ")V";
     private static final String NEIGHBOR_DESC = "(" + STATE + WORLD + POS + BLOCK + POS + ")V";
     private static final String FLOW_DESC = "(" + ACCESS + POS + STATE + ")" + VEC3D;
@@ -66,7 +72,14 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
                 String mappedDesc = mapMethodDesc(method.desc);
                 String mappedName = mapMethodName(node.name, method);
 
-                if (dynamic && TICK_DESC.equals(mappedDesc)) {
+                if (base && COLLISION_DESC.equals(mappedDesc)
+                        && "addCollisionBoxToList".equals(mappedName)) {
+                    changed += injectFluidCollisionGuard(method);
+                } else if ((liquid || dynamic || statik) && TICK_DESC.equals(mappedDesc)
+                        && "randomDisplayTick".equals(mappedName)) {
+                    changed += replace(method, "onAnimateTick",
+                            "(Lnet/minecraft/block/BlockLiquid;" + WORLD + POS + STATE + RANDOM + ")V");
+                } else if (dynamic && TICK_DESC.equals(mappedDesc)) {
                     changed += replace(method, "onDynamicTick",
                             "(Lnet/minecraft/block/BlockDynamicLiquid;" + WORLD + POS + STATE + RANDOM + ")V");
                 } else if (statik && TICK_DESC.equals(mappedDesc)) {
@@ -108,6 +121,34 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
                     + target + ": " + error.getClass().getName() + ": " + error.getMessage());
             return basicClass;
         }
+    }
+
+    private static int injectFluidCollisionGuard(MethodNode method) {
+        for (AbstractInsnNode instruction = method.instructions.getFirst(); instruction != null;
+             instruction = instruction.getNext()) {
+            if (instruction instanceof MethodInsnNode) {
+                MethodInsnNode call = (MethodInsnNode) instruction;
+                if (HOOK.equals(call.owner) && "tryAddFluidSurface".equals(call.name)) return 0;
+            }
+        }
+        LabelNode vanilla = new LabelNode();
+        InsnList guard = new InsnList();
+        guard.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        guard.add(new VarInsnNode(Opcodes.ALOAD, 1));
+        guard.add(new VarInsnNode(Opcodes.ALOAD, 2));
+        guard.add(new VarInsnNode(Opcodes.ALOAD, 3));
+        guard.add(new VarInsnNode(Opcodes.ALOAD, 4));
+        guard.add(new VarInsnNode(Opcodes.ALOAD, 5));
+        guard.add(new VarInsnNode(Opcodes.ALOAD, 6));
+        guard.add(new VarInsnNode(Opcodes.ILOAD, 7));
+        guard.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOK, "tryAddFluidSurface",
+                COLLISION_HOOK_DESC, false));
+        guard.add(new org.objectweb.asm.tree.JumpInsnNode(Opcodes.IFEQ, vanilla));
+        guard.add(new InsnNode(Opcodes.RETURN));
+        guard.add(vanilla);
+        method.instructions.insert(guard);
+        method.maxStack = Math.max(method.maxStack, 8);
+        return 1;
     }
 
     private static String mapMethodName(String owner, MethodNode method) {

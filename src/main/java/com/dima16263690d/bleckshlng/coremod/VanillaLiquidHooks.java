@@ -1,6 +1,7 @@
 package com.dima16263690d.bleckshlng.coremod;
 
 import java.util.Random;
+import java.lang.reflect.Method;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockDynamicLiquid;
@@ -32,6 +33,9 @@ import com.dima16263690d.bleckshlng.fluid.waterlogging.FluidTickScheduler;
  */
 public final class VanillaLiquidHooks {
     private static final Logger LOGGER = LogManager.getLogger("BleckShlng/VanillaFluid");
+    private static volatile Method dripParticleMethod;
+    private static volatile boolean dripParticleMethodResolved;
+    private static volatile boolean dripParticleWarningLogged;
 
     private VanillaLiquidHooks() {
     }
@@ -115,6 +119,55 @@ public final class VanillaLiquidHooks {
             return;
         }
         runModernTick(world, pos);
+    }
+
+    /** Modern client animation for native water and lava blocks. */
+    public static void onAnimateTick(BlockLiquid block, World world, BlockPos pos,
+                                     IBlockState state, Random random) {
+        if (block == null || world == null || !world.isRemote || pos == null
+                || state == null || random == null || !world.isBlockLoaded(pos)
+                || world.getBlockState(pos).getBlock() != block || !isNativeLiquid(block)) return;
+        try {
+            if (ModernFluidEngine.animateTick(world, pos, random) && random.nextInt(10) == 0) {
+                trySpawnModernDrip(world, pos);
+            }
+        } catch (Throwable error) {
+            LOGGER.error("Modern liquid animation failed at {}", pos, error);
+        }
+    }
+
+    private static boolean isNativeLiquid(Block block) {
+        return block == Blocks.WATER || block == Blocks.FLOWING_WATER
+                || block == Blocks.LAVA || block == Blocks.FLOWING_LAVA;
+    }
+
+    /** Lazily resolve client-only drip logic to avoid server-side class linking. */
+    private static void trySpawnModernDrip(World world, BlockPos pos) {
+        Method method = getDripParticleMethod();
+        if (method == null) return;
+        try { method.invoke(null, world, pos); }
+        catch (Throwable error) {
+            if (!dripParticleWarningLogged) {
+                dripParticleWarningLogged = true;
+                LOGGER.warn("Could not spawn modern fluid drip particles", error);
+            }
+        }
+    }
+
+    private static Method getDripParticleMethod() {
+        if (dripParticleMethodResolved) return dripParticleMethod;
+        synchronized (VanillaLiquidHooks.class) {
+            if (dripParticleMethodResolved) return dripParticleMethod;
+            try {
+                Class<?> handler = Class.forName(
+                        "com.dima16263690d.bleckshlng.client.WaterloggedFluidAnimateHandler",
+                        false, VanillaLiquidHooks.class.getClassLoader());
+                dripParticleMethod = handler.getMethod("trySpawnDrippingFluid", World.class, BlockPos.class);
+            } catch (Throwable ignored) {
+                // Client helper is intentionally absent on dedicated servers.
+            } finally { dripParticleMethodResolved = true; }
+            return dripParticleMethod;
+        }
     }
 
     /**
