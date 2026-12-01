@@ -24,6 +24,7 @@ public final class WaterloggedFluidHandler {
                                       IBlockState blockState, int legacyLevel) {
         if (world == null || world.isRemote || pos == null || blockState == null
                 || !world.isBlockLoaded(pos)
+                || world.provider.doesWaterVaporize()
                 || blockState.getMaterial() == Material.WATER
                 || !WaterloggedBlockRegistry.canWaterlog(blockState.getBlock())) {
             return false;
