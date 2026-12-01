@@ -9,6 +9,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LabelNode;
@@ -146,6 +147,10 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         guard.add(new org.objectweb.asm.tree.JumpInsnNode(Opcodes.IFEQ, vanilla));
         guard.add(new InsnNode(Opcodes.RETURN));
         guard.add(vanilla);
+        // The new branch target is the original method entry. Emit its initial
+        // locals frame because this transformer computes maxs but preserves
+        // the existing StackMapTable rather than recomputing class hierarchy.
+        guard.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
         method.instructions.insert(guard);
         method.maxStack = Math.max(method.maxStack, 8);
         return 1;
