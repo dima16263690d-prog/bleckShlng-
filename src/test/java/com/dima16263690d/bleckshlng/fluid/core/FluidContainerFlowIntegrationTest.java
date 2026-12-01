@@ -37,6 +37,26 @@ public class FluidContainerFlowIntegrationTest {
         assertEquals(5, world.scheduled.get(hostPos).intValue());
     }
 
+    @Test
+    public void downwardLavaContactReachesWaterloggedHostBeforeCanHoldRejectsLava() {
+        TestFluidWorld world = new TestFluidWorld();
+        FluidPos sourcePos = new FluidPos(8, 30, 8);
+        FluidPos hostPos = sourcePos.below();
+        world.fluid.put(sourcePos, Fluids.lavaSource());
+        world.hostBlocks.add(hostPos);
+        world.waterloggable.add(hostPos);
+        world.contained.put(hostPos, FluidState.source(Fluids.WATER));
+
+        Fluids.LAVA.tick(world, sourcePos, world.getFluidState(sourcePos));
+
+        assertEquals("the downward water reaction must be reached", 1,
+                world.downwardWaterReactions);
+        assertTrue("the waterlogged host block must remain",
+                world.hostBlocks.contains(hostPos));
+        assertTrue("the stored water state remains with its host",
+                world.getFluidState(hostPos).getType().isSame(Fluids.WATER));
+    }
+
     private static final class TestFluidWorld implements FluidWorld {
         private final Map<FluidPos, FluidState> fluid = new HashMap<FluidPos, FluidState>();
         private final Map<FluidPos, FluidState> contained = new HashMap<FluidPos, FluidState>();
@@ -45,6 +65,7 @@ public class FluidContainerFlowIntegrationTest {
         private final Set<FluidPos> hostBlocks = new HashSet<FluidPos>();
         private final Set<FluidPos> waterloggable = new HashSet<FluidPos>();
         private final Random random = new Random(2L);
+        private int downwardWaterReactions;
 
         @Override public boolean isLoaded(FluidPos pos) { return pos != null; }
         @Override public FluidState getFluidState(FluidPos pos) {
@@ -88,6 +109,14 @@ public class FluidContainerFlowIntegrationTest {
         }
         @Override public void spreadFluidTo(FluidPos target, FluidState incoming,
                                            FluidDirection direction) {
+            FluidState existing = getFluidState(target);
+            if (incoming.getType().isSame(Fluids.LAVA)
+                    && direction == FluidDirection.DOWN
+                    && !existing.isEmpty()
+                    && existing.getType().isSame(Fluids.WATER)) {
+                downwardWaterReactions++;
+                return;
+            }
             if (waterloggable.contains(target) && incoming.getType().isSame(Fluids.WATER)) {
                 contained.put(target, FluidState.source(Fluids.WATER));
                 scheduleFluidTick(target, Fluids.WATER, 5);

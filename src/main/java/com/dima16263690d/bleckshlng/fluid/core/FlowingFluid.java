@@ -460,9 +460,16 @@ public abstract class FlowingFluid extends Fluid {
                 target, incoming.getType(), direction)) {
             return false;
         }
+        boolean downwardLavaWaterContact = direction == FluidDirection.DOWN
+                && incoming.getType().isSame(Fluids.LAVA)
+                && current != null && !current.isEmpty()
+                && current.getType().isSame(Fluids.WATER);
         return world.canPassThroughWall(from, direction)
                 && world.canReplaceFluid(target, incoming.getType(), direction)
-                && world.canHoldFluid(target, incoming.getType());
+                // LavaFluid#spreadTo must receive a downward water contact
+                // before a waterlogged LiquidBlockContainer can reject lava.
+                && (downwardLavaWaterContact
+                || world.canHoldFluid(target, incoming.getType()));
     }
 
     private int sourceNeighborCount(FluidWorld world, FluidPos pos) {
