@@ -241,9 +241,10 @@ public final class WaterloggedFluidHandler {
                 ModernFluidEngine.tick(world, pos);
             } else {
                 ChunkFluidData data = ChunkFluidData.get(world);
-                if (data != null && data.remove(pos)) {
-                    FluidNetwork.removeState(world, pos);
+                if (data != null) {
+                    data.remove(pos);
                 }
+                FluidNetwork.removeState(world, pos);
             }
             return;
         }
