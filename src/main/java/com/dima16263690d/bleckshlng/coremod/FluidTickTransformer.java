@@ -106,7 +106,7 @@ public final class FluidTickTransformer implements IClassTransformer {
 
             if (dynamicTarget) {
                 for (MethodNode method : classNode.methods) {
-                    if (isUpdateTick(method) && !containsHook(method, "tryUpdateDynamicLiquid")) {
+                    if (isUpdateTick(method) && !containsHook(method, "tryUpdateModernLiquid")) {
                         injectTickHook(method);
                         changed = true;
                     }
@@ -115,7 +115,7 @@ public final class FluidTickTransformer implements IClassTransformer {
                     // Install the same immediate lava-contact reaction hook
                     // on that override so flowing lava matches LiquidBlock#onPlace.
                     if (isLiquidBlockAdded(method)
-                            && !containsHook(method, "tryReactStaticLava")) {
+                            && !containsHook(method, "handleModernLiquidLifecycle")) {
                         injectLiquidBlockAddedHook(method);
                         changed = true;
                     }
@@ -135,11 +135,20 @@ public final class FluidTickTransformer implements IClassTransformer {
 
             if (staticLiquidTarget) {
                 for (MethodNode method : classNode.methods) {
+                    // Both source and flowing liquid blocks must enter the
+                    // same modern FluidState tick pipeline. Leaving the
+                    // source implementation untouched would preserve the
+                    // 1.12.2 static-to-flowing conversion algorithm.
+                    if (isUpdateTick(method)
+                            && !containsHook(method, "tryUpdateModernLiquid")) {
+                        injectTickHook(method);
+                        changed = true;
+                    }
+
                     if (isStaticLiquidNeighborChanged(method)
-                            && !containsHook(method, "tryReactStaticLava")) {
+                            && !containsHook(method, "handleModernLiquidLifecycle")) {
                         injectStaticLiquidNeighborHook(method);
                         changed = true;
-                        break;
                     }
                 }
             }
@@ -147,7 +156,7 @@ public final class FluidTickTransformer implements IClassTransformer {
             if (liquidTarget) {
                 for (MethodNode method : classNode.methods) {
                     if (isLiquidBlockAdded(method)
-                            && !containsHook(method, "tryReactStaticLava")) {
+                            && !containsHook(method, "handleModernLiquidLifecycle")) {
                         injectLiquidBlockAddedHook(method);
                         changed = true;
                     }
@@ -157,7 +166,7 @@ public final class FluidTickTransformer implements IClassTransformer {
                     // so this base hook covers flowing water/lava and
                     // waterlogged-fluid contact without double invocation.
                     if (isStaticLiquidNeighborChanged(method)
-                            && !containsHook(method, "tryReactStaticLava")) {
+                            && !containsHook(method, "handleModernLiquidLifecycle")) {
                         injectStaticLiquidNeighborHook(method);
                         changed = true;
                     }
@@ -369,7 +378,7 @@ public final class FluidTickTransformer implements IClassTransformer {
         hook.add(new VarInsnNode(Opcodes.ALOAD, 2)); // position
         hook.add(new VarInsnNode(Opcodes.ALOAD, 3)); // state
         hook.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
-                HOOK_OWNER, "tryReactStaticLava",
+                HOOK_OWNER, "handleModernLiquidLifecycle",
                 "(Lnet/minecraft/world/World;Lnet/minecraft/util/math/BlockPos;"
                 + "Lnet/minecraft/block/state/IBlockState;)Z", false));
         hook.add(new JumpInsnNode(Opcodes.IFEQ, originalBody));
@@ -404,7 +413,7 @@ public final class FluidTickTransformer implements IClassTransformer {
         hook.add(new VarInsnNode(Opcodes.ALOAD, 3)); // position
         hook.add(new VarInsnNode(Opcodes.ALOAD, 1)); // current state
         hook.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
-                HOOK_OWNER, "tryReactStaticLava",
+                HOOK_OWNER, "handleModernLiquidLifecycle",
                 "(Lnet/minecraft/world/World;Lnet/minecraft/util/math/BlockPos;"
                 + "Lnet/minecraft/block/state/IBlockState;)Z", false));
         hook.add(new JumpInsnNode(Opcodes.IFEQ, originalBody));
@@ -756,7 +765,7 @@ public final class FluidTickTransformer implements IClassTransformer {
         hook.add(new VarInsnNode(Opcodes.ALOAD, 3));
         hook.add(new VarInsnNode(Opcodes.ALOAD, 4));
         hook.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
-                HOOK_OWNER, "tryUpdateDynamicLiquid", TICK_HOOK_DESC, false));
+                HOOK_OWNER, "tryUpdateModernLiquid", TICK_HOOK_DESC, false));
         hook.add(new JumpInsnNode(Opcodes.IFEQ, originalBody));
         hook.add(new InsnNode(Opcodes.RETURN));
         hook.add(originalBody);
