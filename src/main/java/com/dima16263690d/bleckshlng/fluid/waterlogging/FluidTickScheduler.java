@@ -230,7 +230,7 @@ public final class FluidTickScheduler {
             return;
         }
 
-        boolean hasSidecar = data != null && data.getWater(pos) != null;
+        boolean hasSidecar = data != null && data.getFluid(pos) != null;
         if (hasSidecar) {
             schedule(world, pos, 5);
             return;
@@ -261,28 +261,30 @@ public final class FluidTickScheduler {
         // LiquidBlockContainer removal exposes the contained fluid.
         BlockPos pos = event.getPos();
         ChunkFluidData data = ChunkFluidData.get(world);
-        boolean hasSidecar = data != null && data.getWater(pos) != null;
+        boolean hasSidecar = data != null && data.getFluid(pos) != null;
         net.minecraft.block.state.IBlockState state = world.getBlockState(pos);
-        boolean hasContainedWater = false;
+        boolean hasContainedFluid = false;
 
         if (state.getBlock() instanceof IFluidContainerAdapter) {
             FluidState contained = ((IFluidContainerAdapter) state.getBlock())
                     .getContainedFluidState(world, pos, state);
-            if (contained != null && !contained.isEmpty()
-                    && contained.getType().isSame(Fluids.WATER)) {
-                hasContainedWater = true;
+            if (contained != null && !contained.isEmpty()) {
+                hasContainedFluid = true;
                 if (!hasSidecar && data != null) {
+                    FluidStateBridge.FluidKind kind = contained.getType().isSame(Fluids.WATER)
+                            ? FluidStateBridge.FluidKind.WATER
+                            : FluidStateBridge.FluidKind.LAVA;
                     FluidStateBridge bridge = contained.isSource()
-                            ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
-                            : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
+                            ? FluidStateBridge.source(kind)
+                            : FluidStateBridge.flowing(kind,
                                     contained.getAmount(), contained.isFalling());
-                    data.putWater(pos, bridge);
+                    data.putFluid(pos, bridge);
                     FluidNetwork.syncState(world, pos, bridge);
                 }
             }
         }
 
-        if (hasSidecar || hasContainedWater) {
+        if (hasSidecar || hasContainedFluid) {
             schedule(world, pos, 1);
         }
     }
