@@ -203,6 +203,18 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
 
         BlockPos blockPos = toBlockPos(pos);
         IBlockState host = world.getBlockState(blockPos);
+
+        if (host.getBlock() instanceof IFluidContainerAdapter) {
+            IFluidContainerAdapter container =
+                    (IFluidContainerAdapter) host.getBlock();
+            if (container.placeFluid(world, blockPos, host, state)) {
+                FluidShapeCalculator.invalidate(world, blockPos);
+                scheduleFluidTick(pos, state.getType(),
+                        state.getType().getTickDelay(this));
+                return;
+            }
+        }
+
         if (state.getType().isSame(Fluids.WATER)
                 && WaterloggedBlockRegistry.canWaterlog(host.getBlock())
                 && host.getMaterial() != Material.WATER
@@ -225,6 +237,16 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
         IBlockState host = world.getBlockState(blockPos);
         if (world.isRemote) {
             return;
+        }
+
+        if (host.getBlock() instanceof IFluidContainerAdapter) {
+            IFluidContainerAdapter container =
+                    (IFluidContainerAdapter) host.getBlock();
+            if (container.drainFluid(world, blockPos, host)) {
+                FluidShapeCalculator.invalidate(world, blockPos);
+                world.notifyNeighborsOfStateChange(blockPos, host.getBlock(), false);
+                return;
+            }
         }
 
         ChunkFluidData data = ChunkFluidData.get(world);
@@ -349,14 +371,17 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
             return;
         }
 
-        // A fluid inside an ordinary block has no native liquid-block tick
-        // callback, so it remains on the persistent waterlogged scheduler.
+        // A fluid inside a container has no native LiquidBlock callback.
+        // Persist its tick through the sidecar scheduler just like legacy
+        // waterlogged hosts, but query the container's actual FluidState.
         ChunkFluidData data = ChunkFluidData.get(world);
-        boolean hasSidecar = data != null && data.getWater(blockPos) != null;
-        if (!hasSidecar && host.getBlock() instanceof IFluidWaterloggable) {
-            hasSidecar = ((IFluidWaterloggable) host.getBlock()).isWaterlogged(host);
+        boolean hasContainedFluid = data != null && data.getWater(blockPos) != null;
+        if (!hasContainedFluid && host.getBlock() instanceof IFluidContainerAdapter) {
+            FluidState contained = ((IFluidContainerAdapter) host.getBlock())
+                    .getContainedFluidState(world, blockPos, host);
+            hasContainedFluid = contained != null && !contained.isEmpty();
         }
-        if (hasSidecar) {
+        if (hasContainedFluid) {
             FluidTickScheduler.schedule(world, blockPos, safeDelay);
         }
     }
