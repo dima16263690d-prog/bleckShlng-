@@ -8,8 +8,10 @@ import net.minecraft.world.World;
 
 import com.dima16263690d.bleckshlng.fluid.waterlogging.ChunkFluidData;
 import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
+import com.dima16263690d.bleckshlng.fluid.compatibility.IModernLiquidBlock;
 import com.dima16263690d.bleckshlng.fluid.core.FluidState;
 import com.dima16263690d.bleckshlng.fluid.core.Fluids;
+import com.dima16263690d.bleckshlng.fluid.state.FluidLevelMapper;
 import com.dima16263690d.bleckshlng.fluid.network.ClientFluidStateCache;
 
 /**
@@ -23,6 +25,25 @@ public final class FluidStateMapper {
     public static FluidStateBridge fromBlockState(IBlockState state) {
         if (state == null || !(state.getBlock() instanceof BlockLiquid)) {
             return null;
+        }
+
+        if (state.getBlock() instanceof IModernLiquidBlock) {
+            IModernLiquidBlock liquid =
+                    (IModernLiquidBlock) state.getBlock();
+            FluidStateBridge.FluidKind kind = liquid.getFluidType().isSame(Fluids.WATER)
+                    ? FluidStateBridge.FluidKind.WATER
+                    : FluidStateBridge.FluidKind.LAVA;
+            if (liquid.isSourceBlock()) {
+                return FluidStateBridge.source(kind);
+            }
+
+            int metadata = state.getValue(BlockLiquid.LEVEL).intValue();
+            int amount = FluidLevelMapper.amountFromMetadata(metadata);
+            boolean falling = FluidLevelMapper.isFallingMetadata(metadata);
+            // Metadata zero on the flowing block is a full-height flowing
+            // state, not a source. Source identity belongs to the source
+            // block object, as in the modern FluidState model.
+            return FluidStateBridge.flowing(kind, amount, falling);
         }
 
         Material material = state.getMaterial();
