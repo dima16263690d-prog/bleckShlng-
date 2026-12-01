@@ -10,6 +10,11 @@ import java.util.WeakHashMap;
 import net.minecraft.util.EnumFacing;
 
 import com.dima16263690d.bleckshlng.BleckShlng;
+import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
+import com.dima16263690d.bleckshlng.fluid.core.FluidState;
+import com.dima16263690d.bleckshlng.fluid.core.Fluids;
+import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
+import com.dima16263690d.bleckshlng.fluid.network.FluidNetwork;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.event.world.BlockEvent;
@@ -231,12 +236,15 @@ public final class FluidTickScheduler {
             return;
         }
 
-        // A backported or third-party block may keep WATERLOGGED directly in
-        // its block state instead of using the sidecar NBT storage.
+        // Blocks may keep fluid directly in their own block state/entity
+        // through the 1.18.2 LiquidBlockContainer adapter.
         net.minecraft.block.state.IBlockState state = world.getBlockState(pos);
-        if (state.getBlock() instanceof IFluidWaterloggable
-                && ((IFluidWaterloggable) state.getBlock()).isWaterlogged(state)) {
-            schedule(world, pos, 5);
+        if (state.getBlock() instanceof IFluidContainerAdapter) {
+            FluidState contained = ((IFluidContainerAdapter) state.getBlock())
+                    .getContainedFluidState(world, pos, state);
+            if (contained != null && !contained.isEmpty()) {
+                schedule(world, pos, 5);
+            }
         }
     }
 
@@ -247,17 +255,34 @@ public final class FluidTickScheduler {
             return;
         }
 
-        // A waterlogged block releases its water source when it is removed.
-        // Do not delete the sidecar here: BreakEvent fires before the block is
-        // replaced with air. Its next fluid tick converts it into Blocks.WATER
-        // if the position is now empty or replaceable.
+        // BreakEvent fires before the host is replaced. Capture a water
+        // FluidState into the persistent sidecar first so its next tick can
+        // release it into the now-empty position, just as 1.18.2
+        // LiquidBlockContainer removal exposes the contained fluid.
         BlockPos pos = event.getPos();
         ChunkFluidData data = ChunkFluidData.get(world);
         boolean hasSidecar = data != null && data.getWater(pos) != null;
         net.minecraft.block.state.IBlockState state = world.getBlockState(pos);
-        boolean hasAdapterWater = state.getBlock() instanceof IFluidWaterloggable
-                && ((IFluidWaterloggable) state.getBlock()).isWaterlogged(state);
-        if (hasSidecar || hasAdapterWater) {
+        boolean hasContainedWater = false;
+
+        if (state.getBlock() instanceof IFluidContainerAdapter) {
+            FluidState contained = ((IFluidContainerAdapter) state.getBlock())
+                    .getContainedFluidState(world, pos, state);
+            if (contained != null && !contained.isEmpty()
+                    && contained.getType().isSame(Fluids.WATER)) {
+                hasContainedWater = true;
+                if (!hasSidecar && data != null) {
+                    FluidStateBridge bridge = contained.isSource()
+                            ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
+                            : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
+                                    contained.getAmount(), contained.isFalling());
+                    data.putWater(pos, bridge);
+                    FluidNetwork.syncState(world, pos, bridge);
+                }
+            }
+        }
+
+        if (hasSidecar || hasContainedWater) {
             schedule(world, pos, 1);
         }
     }
