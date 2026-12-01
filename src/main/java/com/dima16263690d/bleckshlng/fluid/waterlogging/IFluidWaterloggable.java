@@ -35,7 +35,6 @@ public interface IFluidWaterloggable extends IFluidContainerAdapter {
                                   IBlockState state, Fluid fluid) {
         return world != null && pos != null && state != null
                 && fluid != null && fluid.isSame(Fluids.WATER)
-                && !world.provider.doesWaterVaporize()
                 && !isWaterlogged(state);
     }
 
