@@ -32,20 +32,26 @@ public class FluidTickTransformerTest {
     @Test
     public void transformsDynamicLiquidScheduledTick() throws Exception {
         assertHook(net.minecraft.block.BlockDynamicLiquid.class,
-                "tryUpdateDynamicLiquid");
+                "tryUpdateModernLiquid");
+    }
+
+    @Test
+    public void transformsStaticLiquidScheduledTick() throws Exception {
+        assertHook(net.minecraft.block.BlockStaticLiquid.class,
+                "tryUpdateModernLiquid");
     }
 
     @Test
     public void transformsStaticLavaNeighborReaction() throws Exception {
         assertHook(net.minecraft.block.BlockStaticLiquid.class,
-                "tryReactStaticLava");
+                "handleModernLiquidLifecycle");
     }
 
     @Test
     public void transformsLiquidPlacementAndAcceleration() throws Exception {
         byte[] transformed = transform(net.minecraft.block.BlockLiquid.class);
         assertTrue("static lava placement hook missing",
-                hasHook(transformed, "tryReactStaticLava"));
+                hasHook(transformed, "handleModernLiquidLifecycle"));
         assertTrue("fluid acceleration hook missing",
                 hasHook(transformed, "tryModifyAcceleration"));
     }
