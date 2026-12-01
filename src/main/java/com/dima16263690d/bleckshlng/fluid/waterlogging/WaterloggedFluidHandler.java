@@ -73,6 +73,44 @@ public final class WaterloggedFluidHandler {
     }
 
     /**
+     * 1.18.2 LiquidBlockContainer#placeLiquid adapter for blocks whose
+     * WATERLOGGED property stores water as a source FluidState.
+     */
+    public static boolean placeFluid(IFluidWaterloggable adapter, World world,
+                                     BlockPos pos, IBlockState host,
+                                     com.dima16263690d.bleckshlng.fluid.core.FluidState incoming) {
+        if (adapter == null || world == null || world.isRemote || pos == null
+                || host == null || incoming == null || incoming.isEmpty()
+                || !world.isBlockLoaded(pos)
+                || world.provider.doesWaterVaporize()
+                || !incoming.getType().isSame(
+                        com.dima16263690d.bleckshlng.fluid.core.Fluids.WATER)
+                || adapter.isWaterlogged(host)) {
+            return false;
+        }
+
+        IBlockState wet = adapter.withWaterlogged(host, true);
+        if (wet == null || wet.equals(host) || !world.setBlockState(pos, wet, 3)) {
+            return false;
+        }
+
+        // IFluidWaterloggable mirrors the vanilla 1.18.2 SimpleWaterloggedBlock
+        // contract: the host's boolean property contains a source, regardless
+        // of the amount of the incoming stream.
+        FluidStateBridge stored = FluidStateBridge.source(
+                FluidStateBridge.FluidKind.WATER);
+        ChunkFluidData data = ChunkFluidData.get(world);
+        if (data != null) {
+            data.putWater(pos, stored);
+        }
+        FluidNetwork.syncState(world, pos, stored);
+        FluidShapeCalculator.invalidate(world, pos);
+        world.notifyNeighborsOfStateChange(pos, host.getBlock(), false);
+        FluidTickScheduler.schedule(world, pos, 5);
+        return true;
+    }
+
+    /**
      * Removes stored water from a waterlogged host while keeping the block.
      * Used by empty bucket pickup and sponge absorption.
      */
