@@ -2,6 +2,7 @@ package com.dima16263690d.bleckshlng.fluid.core;
 
 import java.util.EnumMap;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -281,9 +282,16 @@ public abstract class FlowingFluid extends Fluid {
         }
     }
 
+    /**
+     * Port of 1.18.2 FlowingFluid#getSpread. A per-search snapshot caches
+     * neighbour FluidStates, candidate states and water-hole checks just as
+     * the original uses its short-key maps. The cache is scoped to one spread
+     * operation so world mutations cannot leave stale values behind.
+     */
     private Map<FluidDirection, FluidState> getSpread(FluidWorld world, FluidPos pos) {
         Map<FluidDirection, FluidState> result =
                 new EnumMap<FluidDirection, FluidState>(FluidDirection.class);
+        FlowSearch search = new FlowSearch(world);
         int bestDistance = NO_SLOPE;
 
         for (FluidDirection direction : FluidDirection.HORIZONTAL) {
@@ -292,25 +300,19 @@ public abstract class FlowingFluid extends Fluid {
                 continue;
             }
 
-            // canPassThrough must inspect the fluid already occupying
-            // the target cell. getNewLiquid() is only the candidate state
-            // that would be placed there; passing that candidate here can
-            // make an occupied source cell look like an open route.
-            FluidState existingFluid = safeFluid(world, target);
-            if (!canPassThrough(world, target, direction, existingFluid)) {
-                continue;
-            }
-
-            FluidState nextFluid = getNewLiquid(world, target);
+            FluidState nextFluid = search.getNewLiquid(target);
             if (nextFluid == null || nextFluid.isEmpty()) {
                 continue;
             }
+            FluidState existingFluid = search.getFluid(target);
+            if (!canPassThrough(world, pos, direction, existingFluid,
+                    nextFluid.getType())) {
+                continue;
+            }
 
-            FluidPos targetBelow = target.below();
-            int distance = isWaterHole(world, target, targetBelow)
-                    ? 0 : getSlopeDistance(world, target, 1,
+            int distance = search.isWaterHole(target)
+                    ? 0 : getSlopeDistance(search, target, 1,
                     direction.opposite(), new HashSet<FluidPos>());
-
             if (distance < bestDistance) {
                 result.clear();
                 bestDistance = distance;
@@ -322,8 +324,9 @@ public abstract class FlowingFluid extends Fluid {
         return result;
     }
 
-    private int getSlopeDistance(FluidWorld world, FluidPos pos, int depth,
+    private int getSlopeDistance(FlowSearch search, FluidPos pos, int depth,
                                  FluidDirection cameFrom, Set<FluidPos> visited) {
+        FluidWorld world = search.world;
         if (depth > getSlopeFindDistance(world) || !visited.add(pos)) {
             return NO_SLOPE;
         }
@@ -338,19 +341,18 @@ public abstract class FlowingFluid extends Fluid {
             if (!world.isLoaded(next)) {
                 continue;
             }
-            FluidState existingFluid = safeFluid(world, next);
-            if (!canPassThrough(world, next, direction, existingFluid)) {
+            FluidState existingFluid = search.getFluid(next);
+            if (!canPassThrough(world, pos, direction, existingFluid, getFlowing())) {
                 continue;
             }
 
-            FluidPos below = next.below();
-            if (isWaterHole(world, next, below)) {
+            if (search.isWaterHole(next)) {
                 visited.remove(pos);
                 return depth;
             }
 
             if (depth < getSlopeFindDistance(world)) {
-                int distance = getSlopeDistance(world, next, depth + 1,
+                int distance = getSlopeDistance(search, next, depth + 1,
                         direction.opposite(), visited);
                 best = Math.min(best, distance);
             }
@@ -372,17 +374,74 @@ public abstract class FlowingFluid extends Fluid {
         return world.canHoldFluid(below, getFlowing());
     }
 
-    private boolean canPassThrough(FluidWorld world, FluidPos target,
-                                   FluidDirection direction, FluidState targetFluid) {
-        if (!world.isLoaded(target)) {
+    private boolean canPassThrough(FluidWorld world, FluidPos from,
+                                   FluidDirection direction, FluidState targetFluid,
+                                   Fluid incoming) {
+        FluidPos target = from.offset(direction);
+        if (!world.isLoaded(from) || !world.isLoaded(target) || incoming == null) {
             return false;
         }
         if (targetFluid != null && !targetFluid.isEmpty()
                 && targetFluid.isSource() && isSame(targetFluid.getType())) {
             return false;
         }
-        return world.canPassThroughWall(target.offset(direction.opposite()), direction)
-                && world.canHoldFluid(target, getFlowing());
+        return world.canPassThroughWall(from, direction)
+                && world.canHoldFluid(target, incoming);
+    }
+
+    /** Per-spread equivalent of FlowingFluid's short-key state caches. */
+    private final class FlowSearch {
+        private final FluidWorld world;
+        private final Map<FluidPos, FluidState> states =
+                new HashMap<FluidPos, FluidState>();
+        private final Map<FluidPos, FluidState> candidates =
+                new HashMap<FluidPos, FluidState>();
+        private final Map<FluidPos, Boolean> holes =
+                new HashMap<FluidPos, Boolean>();
+
+        private FlowSearch(FluidWorld world) {
+            this.world = world;
+        }
+
+        private FluidState getFluid(FluidPos pos) {
+            FluidState cached = states.get(pos);
+            if (cached != null) {
+                return cached;
+            }
+            FluidState state = safeFluid(world, pos);
+            states.put(pos, state);
+            return state;
+        }
+
+        private FluidState getNewLiquid(FluidPos pos) {
+            FluidState cached = candidates.get(pos);
+            if (cached != null) {
+                return cached;
+            }
+            FluidState state = FlowingFluid.this.getNewLiquid(world, pos);
+            if (state == null) {
+                state = FluidState.EMPTY;
+            }
+            candidates.put(pos, state);
+            return state;
+        }
+
+        private boolean isWaterHole(FluidPos from) {
+            Boolean cached = holes.get(from);
+            if (cached != null) {
+                return cached.booleanValue();
+            }
+            FluidPos below = from.below();
+            boolean result = false;
+            if (world.isLoaded(from) && world.isLoaded(below)
+                    && world.canPassThroughWall(from, FluidDirection.DOWN)) {
+                FluidState belowFluid = getFluid(below);
+                result = (!belowFluid.isEmpty() && isSame(belowFluid.getType()))
+                        || world.canHoldFluid(below, getFlowing());
+            }
+            holes.put(from, Boolean.valueOf(result));
+            return result;
+        }
     }
 
     private boolean canSpreadTo(FluidWorld world, FluidPos from,
