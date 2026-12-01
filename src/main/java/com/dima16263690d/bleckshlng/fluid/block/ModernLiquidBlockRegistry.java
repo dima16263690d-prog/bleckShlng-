@@ -8,6 +8,9 @@ import net.minecraft.block.BlockDynamicLiquid;
 import net.minecraft.block.BlockStaticLiquid;
 import net.minecraft.block.material.Material;
 import net.minecraft.init.Blocks;
+import net.minecraft.init.Items;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemBucket;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.event.RegistryEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -108,6 +111,61 @@ public final class ModernLiquidBlockRegistry {
             throw new IllegalStateException(
                     "No Blocks static field referenced " + oldBlock.getRegistryName()
                             + "; cannot activate the modern liquid implementation");
+        }
+    }
+
+    /**
+     * ItemBucket stores its liquid block in a final instance field. Items are
+     * registered after blocks, so replace those cached references only after
+     * the four new blocks have become the active Blocks.* entries.
+     */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void replaceVanillaBucketTargets(RegistryEvent.Register<Item> event) {
+        if (!registered) {
+            throw new IllegalStateException(
+                    "Modern liquid block registry must be installed before bucket registration");
+        }
+
+        replaceBucketTarget(Items.WATER_BUCKET, Blocks.FLOWING_WATER);
+        replaceBucketTarget(Items.LAVA_BUCKET, Blocks.FLOWING_LAVA);
+        BleckShlng.LOGGER.info(
+                "Updated vanilla water/lava bucket block targets to native modern liquid blocks");
+    }
+
+    private static void replaceBucketTarget(Item item, Block replacement) {
+        if (!(item instanceof ItemBucket) || replacement == null) {
+            throw new IllegalStateException(
+                    "Vanilla bucket or modern liquid block is unavailable: " + item);
+        }
+
+        int replaced = 0;
+        try {
+            for (Field field : ItemBucket.class.getDeclaredFields()) {
+                if (!Block.class.isAssignableFrom(field.getType())) {
+                    continue;
+                }
+
+                field.setAccessible(true);
+                if (field.get(item) == replacement) {
+                    // Already updated by an earlier registry lifecycle pass.
+                    return;
+                }
+                Object current = field.get(item);
+                if (current instanceof Block
+                        && (((Block) current).getMaterial() == replacement.getMaterial())) {
+                    field.set(item, replacement);
+                    replaced++;
+                }
+            }
+        } catch (Throwable error) {
+            throw new IllegalStateException(
+                    "Could not update the contained block in " + item, error);
+        }
+
+        if (replaced != 1) {
+            throw new IllegalStateException(
+                    "Expected one contained liquid block field in " + item
+                            + " but replaced " + replaced);
         }
     }
 
