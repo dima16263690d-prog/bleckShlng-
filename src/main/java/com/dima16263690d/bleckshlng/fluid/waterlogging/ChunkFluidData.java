@@ -18,7 +18,7 @@ import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
 import com.dima16263690d.bleckshlng.fluid.state.FluidLevelMapper;
 
 /**
- * Persistent per-dimension storage for water held by legacy blocks and
+ * Persistent per-dimension storage for fluids held by legacy blocks and
  * the due times of pending fluid updates.
  *
  * 1.12.2 block metadata cannot be expanded safely: sidecar fluid state and
@@ -27,6 +27,8 @@ import com.dima16263690d.bleckshlng.fluid.state.FluidLevelMapper;
  */
 public class ChunkFluidData extends WorldSavedData {
     private static final String DATA_NAME = "bleckshlng_fluid_states";
+    // Historical field name retained for old saves; entries now support both
+    // water and lava FluidStates.
     private final Map<Long, FluidStateBridge> waterStates =
             new HashMap<Long, FluidStateBridge>();
     private final Map<Long, Set<Long>> chunkIndex =
@@ -65,13 +67,19 @@ public class ChunkFluidData extends WorldSavedData {
         return data;
     }
 
-    public FluidStateBridge getWater(BlockPos pos) {
+    public FluidStateBridge getFluid(BlockPos pos) {
         return pos == null ? null : waterStates.get(Long.valueOf(pos.toLong()));
     }
 
-    public boolean putWater(BlockPos pos, FluidStateBridge state) {
-        if (pos == null || state == null
-                || state.getKind() != FluidStateBridge.FluidKind.WATER) {
+    /** Backward-compatible water-only accessor for existing integrations. */
+    public FluidStateBridge getWater(BlockPos pos) {
+        FluidStateBridge state = getFluid(pos);
+        return state != null && state.getKind() == FluidStateBridge.FluidKind.WATER
+                ? state : null;
+    }
+
+    public boolean putFluid(BlockPos pos, FluidStateBridge state) {
+        if (pos == null || state == null) {
             return false;
         }
 
@@ -84,6 +92,13 @@ public class ChunkFluidData extends WorldSavedData {
             markDirty();
         }
         return true;
+    }
+
+    /** Backward-compatible water-only writer. */
+    public boolean putWater(BlockPos pos, FluidStateBridge state) {
+        return state != null
+                && state.getKind() == FluidStateBridge.FluidKind.WATER
+                && putFluid(pos, state);
     }
 
     public boolean remove(BlockPos pos) {
@@ -125,15 +140,21 @@ public class ChunkFluidData extends WorldSavedData {
             long packedPos = entry.getLong("pos");
             int amount = entry.hasKey("amount") ? entry.getInteger("amount") : 8;
             boolean falling = entry.getBoolean("falling");
+            // Old "water" entries had no kind field and always represent water.
+            int kindOrdinal = entry.hasKey("kind") ? entry.getInteger("kind")
+                    : FluidStateBridge.FluidKind.WATER.ordinal();
+            FluidStateBridge.FluidKind[] kinds = FluidStateBridge.FluidKind.values();
+            if (kindOrdinal < 0 || kindOrdinal >= kinds.length) {
+                continue;
+            }
+            FluidStateBridge.FluidKind kind = kinds[kindOrdinal];
             // Older sidecar saves did not store an explicit source flag.
-            // In that format, amount 8 with no falling bit represented a source.
             boolean source = entry.hasKey("source")
                     ? entry.getBoolean("source")
                     : amount >= FluidLevelMapper.MAX_AMOUNT && !falling;
             FluidStateBridge state = source
-                    ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
-                    : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
-                            amount, falling);
+                    ? FluidStateBridge.source(kind)
+                    : FluidStateBridge.flowing(kind, amount, falling);
             waterStates.put(Long.valueOf(packedPos), state);
             addToChunkIndex(packedPos);
         }
@@ -184,6 +205,7 @@ public class ChunkFluidData extends WorldSavedData {
             tag.setInteger("amount", entry.getValue().getAmount());
             tag.setBoolean("falling", entry.getValue().isFalling());
             tag.setBoolean("source", entry.getValue().isSource());
+            tag.setInteger("kind", entry.getValue().getKind().ordinal());
             entries.appendTag(tag);
         }
         compound.setTag("water", entries);
