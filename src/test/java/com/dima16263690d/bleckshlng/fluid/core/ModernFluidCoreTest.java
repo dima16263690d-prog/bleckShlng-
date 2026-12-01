@@ -190,6 +190,12 @@ public class ModernFluidCoreTest {
     }
 
     @Test
+    public void onlyLavaParticipatesInRandomFluidTicks() {
+        assertFalse(Fluids.WATER.isRandomlyTicking());
+        assertTrue(Fluids.LAVA.isRandomlyTicking());
+    }
+
+    @Test
     public void waterAndLavaKeepModernTickAndSlopeRules() {
         TestWorld overworld = new TestWorld();
         TestWorld ultrawarm = new TestWorld();
