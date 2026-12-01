@@ -22,6 +22,14 @@ public interface IFluidContainerAdapter {
 
     boolean placeFluid(World world, BlockPos pos, IBlockState state, FluidState fluidState);
 
+    /**
+     * Updates the amount/falling/source properties of fluid already hosted by
+     * this block. This is distinct from placeFluid, which only admits a new
+     * fluid into an empty container.
+     */
+    boolean setContainedFluidState(World world, BlockPos pos,
+                                   IBlockState state, FluidState fluidState);
+
     /** Removes the hosted fluid while preserving the host block. */
     boolean drainFluid(World world, BlockPos pos, IBlockState state);
 }
