@@ -88,7 +88,10 @@ public final class FluidOcclusionShapeAdapter {
             return FluidOcclusionShape.EMPTY;
         }
 
-        if (world == null || !world.isBlockLoaded(pos)) {
+        // RenderChunk supplies a ChunkCache snapshot. Only the direct
+        // World path may query isBlockLoaded(); a live chunk lookup here would
+        // mix two different block-state snapshots during meshing.
+        if (world == null || (access == world && !world.isBlockLoaded(pos))) {
             return faceShape == BlockFaceShape.SOLID
                     ? FluidOcclusionShape.FULL : FluidOcclusionShape.EMPTY;
         }
