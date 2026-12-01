@@ -29,6 +29,9 @@ import com.dima16263690d.bleckshlng.BleckShlng;
 import com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry;
 import com.dima16263690d.bleckshlng.fluid.api.FluidAPI;
 import com.dima16263690d.bleckshlng.fluid.core.Fluids;
+import com.dima16263690d.bleckshlng.fluid.core.Fluid;
+import com.dima16263690d.bleckshlng.fluid.core.FluidState;
+import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper;
 import com.dima16263690d.bleckshlng.fluid.waterlogging.ChunkFluidData;
@@ -70,24 +73,56 @@ public final class FluidBucketHandler {
         }
 
         BlockPos pickPos = findWaterlogSourcePos(world, pos, target.sideHit);
-        if (pickPos == null) {
+        if (pickPos != null) {
+            // Client: allow the action so server applies it.
+            if (world.isRemote) {
+                event.setResult(Event.Result.ALLOW);
+                event.setFilledBucket(new ItemStack(Items.WATER_BUCKET));
+                return;
+            }
+
+            IBlockState pickState = world.getBlockState(pickPos);
+            if (!WaterloggedFluidHandler.pickupWater(world, pickPos, pickState)) {
+                return;
+            }
+
+            FluidAPI.playPickupSound(world, pickPos, Fluids.WATER);
+            event.setFilledBucket(new ItemStack(Items.WATER_BUCKET));
+            event.setResult(Event.Result.ALLOW);
             return;
         }
 
-        // Client: allow the action so server applies it.
+        // Generic LiquidBlockContainer adapters can expose either water or
+        // lava. Only source states are bucket-pickable, matching LiquidBlock.
+        BlockPos containerPos = findContainerFluidPos(world, pos, target.sideHit);
+        if (containerPos == null) {
+            return;
+        }
+        FluidState contained = FluidAPI.getFluidState(world, containerPos);
+        if (contained.isEmpty() || !contained.isSource()) {
+            return;
+        }
+        ItemStack filled = bucketFor(contained.getType());
+        if (filled.isEmpty()) {
+            return;
+        }
+
         if (world.isRemote) {
             event.setResult(Event.Result.ALLOW);
-            event.setFilledBucket(new ItemStack(Items.WATER_BUCKET));
+            event.setFilledBucket(filled);
             return;
         }
 
-        IBlockState pickState = world.getBlockState(pickPos);
-        if (!WaterloggedFluidHandler.pickupWater(world, pickPos, pickState)) {
+        IBlockState host = world.getBlockState(containerPos);
+        if (!(host.getBlock() instanceof IFluidContainerAdapter)
+                || !((IFluidContainerAdapter) host.getBlock())
+                .drainFluid(world, containerPos, host)) {
             return;
         }
 
-        FluidAPI.playPickupSound(world, pickPos, Fluids.WATER);
-        event.setFilledBucket(new ItemStack(Items.WATER_BUCKET));
+        FluidAPI.playPickupSound(world, containerPos,
+                contained.getType());
+        event.setFilledBucket(filled);
         event.setResult(Event.Result.ALLOW);
     }
 
@@ -133,9 +168,46 @@ public final class FluidBucketHandler {
             }
         }
 
+        Fluid bucketFluid = fluidForBucket(held);
+        if (bucketFluid != null) {
+            if (tryPlaceIntoContainer(world, pos, bucketFluid, player, hand, held, event)) {
+                return;
+            }
+            if (event.getFace() != null) {
+                BlockPos placePos = pos.offset(event.getFace());
+                if (world.isBlockLoaded(placePos)
+                        && tryPlaceIntoContainer(world, placePos, bucketFluid,
+                                player, hand, held, event)) {
+                    return;
+                }
+            }
+        }
+
         if (FluidUtil.interactWithFluidHandler(player, hand, world, pos, event.getFace())) {
             event.setCanceled(true);
             return;
+        }
+
+        if (held.getItem() == Items.BUCKET) {
+            BlockPos containerPos = findContainerFluidPos(world, pos, event.getFace());
+            if (containerPos != null) {
+                FluidState contained = FluidAPI.getFluidState(world, containerPos);
+                IBlockState host = world.getBlockState(containerPos);
+                if (!contained.isEmpty() && contained.isSource()
+                        && host.getBlock() instanceof IFluidContainerAdapter
+                        && ((IFluidContainerAdapter) host.getBlock())
+                        .drainFluid(world, containerPos, host)) {
+                    ItemStack filled = bucketFor(contained.getType());
+                    if (!filled.isEmpty()) {
+                        FluidAPI.playPickupSound(world, containerPos, contained.getType());
+                        replaceEmptyBucket(player, hand, held, filled);
+                        event.setCanceled(true);
+                        event.setCancellationResult(
+                                net.minecraft.util.EnumActionResult.SUCCESS);
+                        return;
+                    }
+                }
+            }
         }
 
         if (held.getItem() == Items.GLASS_BOTTLE) {
@@ -216,6 +288,31 @@ public final class FluidBucketHandler {
             if (findWaterlogSourcePos(world, pos, event.getFace()) != null) {
                 event.setCanceled(true);
                 event.setCancellationResult(net.minecraft.util.EnumActionResult.SUCCESS);
+                return;
+            }
+            BlockPos containerPos = findContainerFluidPos(world, pos, event.getFace());
+            if (containerPos != null) {
+                FluidState contained = FluidAPI.getFluidState(world, containerPos);
+                ItemStack filled = contained.isEmpty() || !contained.isSource()
+                        ? ItemStack.EMPTY : bucketFor(contained.getType());
+                if (!filled.isEmpty() && held.getItem() == Items.BUCKET) {
+                    event.setCanceled(true);
+                    event.setCancellationResult(net.minecraft.util.EnumActionResult.SUCCESS);
+                }
+            }
+        }
+
+        Fluid incoming = fluidForBucket(held);
+        if (incoming != null) {
+            if (canPlaceIntoContainer(world, pos, incoming)) {
+                event.setCanceled(true);
+                event.setCancellationResult(net.minecraft.util.EnumActionResult.SUCCESS);
+                return;
+            }
+            if (event.getFace() != null
+                    && canPlaceIntoContainer(world, pos.offset(event.getFace()), incoming)) {
+                event.setCanceled(true);
+                event.setCancellationResult(net.minecraft.util.EnumActionResult.SUCCESS);
             }
         }
     }
@@ -260,6 +357,109 @@ public final class FluidBucketHandler {
         event.setCanceled(true);
         event.setCancellationResult(net.minecraft.util.EnumActionResult.SUCCESS);
         return true;
+    }
+
+    private static Fluid fluidForBucket(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        if (stack.getItem() == Items.WATER_BUCKET) {
+            return Fluids.WATER;
+        }
+        if (stack.getItem() == Items.LAVA_BUCKET) {
+            return Fluids.LAVA;
+        }
+        return null;
+    }
+
+    private static ItemStack bucketFor(Fluid fluid) {
+        if (fluid == null) {
+            return ItemStack.EMPTY;
+        }
+        if (fluid.isSame(Fluids.WATER)) {
+            return new ItemStack(Items.WATER_BUCKET);
+        }
+        if (fluid.isSame(Fluids.LAVA)) {
+            return new ItemStack(Items.LAVA_BUCKET);
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static boolean canPlaceIntoContainer(World world, BlockPos pos,
+                                                 Fluid incoming) {
+        if (world == null || pos == null || incoming == null
+                || !world.isBlockLoaded(pos)) {
+            return false;
+        }
+        IBlockState host = world.getBlockState(pos);
+        if (!(host.getBlock() instanceof IFluidContainerAdapter)
+                || host.getBlock() instanceof com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable) {
+            return false;
+        }
+        return ((IFluidContainerAdapter) host.getBlock())
+                .canPlaceFluid(world, pos, host, incoming);
+    }
+
+    private static boolean tryPlaceIntoContainer(World world, BlockPos pos,
+                                                 Fluid incoming, EntityPlayer player,
+                                                 EnumHand hand, ItemStack held,
+                                                 PlayerInteractEvent.RightClickBlock event) {
+        if (!canPlaceIntoContainer(world, pos, incoming)) {
+            return false;
+        }
+        IBlockState host = world.getBlockState(pos);
+        IFluidContainerAdapter container =
+                (IFluidContainerAdapter) host.getBlock();
+        FluidState placed = incoming.isSame(Fluids.WATER)
+                ? Fluids.waterSource() : Fluids.lavaSource();
+        if (!container.placeFluid(world, pos, host, placed)) {
+            return false;
+        }
+
+        world.playSound(null, pos,
+                incoming.isSame(Fluids.WATER)
+                        ? SoundEvents.ITEM_BUCKET_EMPTY
+                        : SoundEvents.ITEM_BUCKET_EMPTY_LAVA,
+                SoundCategory.BLOCKS, 1.0F, 1.0F);
+        replaceFilledBucket(player, hand, held, new ItemStack(Items.BUCKET));
+        event.setCanceled(true);
+        event.setCancellationResult(net.minecraft.util.EnumActionResult.SUCCESS);
+        return true;
+    }
+
+    private static BlockPos findContainerFluidPos(World world, BlockPos pos,
+                                                   EnumFacing face) {
+        if (isContainerFluidSource(world, pos)) {
+            return pos;
+        }
+        if (face != null) {
+            BlockPos other = pos.offset(face);
+            if (world.isBlockLoaded(other) && isContainerFluidSource(world, other)) {
+                return other;
+            }
+        }
+        for (EnumFacing direction : EnumFacing.VALUES) {
+            BlockPos neighbor = pos.offset(direction);
+            if (world.isBlockLoaded(neighbor)
+                    && isContainerFluidSource(world, neighbor)) {
+                return neighbor;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isContainerFluidSource(World world, BlockPos pos) {
+        if (world == null || pos == null || !world.isBlockLoaded(pos)) {
+            return false;
+        }
+        IBlockState state = world.getBlockState(pos);
+        if (!(state.getBlock() instanceof IFluidContainerAdapter)
+                || state.getBlock() instanceof com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable) {
+            return false;
+        }
+        FluidState fluid = FluidAPI.getFluidState(world, pos);
+        return !fluid.isEmpty() && fluid.isSource()
+                && bucketFor(fluid.getType()) != ItemStack.EMPTY;
     }
 
     private static BlockPos findWaterlogSourcePos(World world, BlockPos pos,
