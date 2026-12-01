@@ -73,7 +73,8 @@ public final class FluidTickScheduler {
 
     @SubscribeEvent
     public static void onWorldTick(TickEvent.WorldTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || event.world.isRemote) {
+        if (event == null || event.phase != TickEvent.Phase.END
+                || event.world == null || event.world.isRemote) {
             return;
         }
 
