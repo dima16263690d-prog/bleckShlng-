@@ -46,6 +46,12 @@ public interface IFluidWaterloggable extends IFluidContainerAdapter {
     }
 
     @Override
+    default boolean setContainedFluidState(World world, BlockPos pos,
+                                           IBlockState state, FluidState fluidState) {
+        return WaterloggedFluidHandler.updateFluid(this, world, pos, state, fluidState);
+    }
+
+    @Override
     default boolean drainFluid(World world, BlockPos pos, IBlockState state) {
         return WaterloggedFluidHandler.pickupWater(world, pos, state);
     }
