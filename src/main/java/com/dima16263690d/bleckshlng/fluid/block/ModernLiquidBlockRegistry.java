@@ -152,7 +152,8 @@ public final class ModernLiquidBlockRegistry {
                 }
                 Object current = field.get(item);
                 if (current instanceof Block
-                        && (((Block) current).getMaterial() == replacement.getMaterial())) {
+                        && (((Block) current).getDefaultState().getMaterial()
+                        == replacement.getDefaultState().getMaterial())) {
                     field.set(item, replacement);
                     replaced++;
                 }
