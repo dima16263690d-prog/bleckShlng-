@@ -2,9 +2,9 @@ package com.dima16263690d.bleckshlng.fluid.waterlogging;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
 import java.util.WeakHashMap;
 
 import net.minecraft.util.EnumFacing;
@@ -32,8 +32,8 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  */
 @Mod.EventBusSubscriber(modid = "bleckshlng")
 public final class FluidTickScheduler {
-    private static final Map<World, Map<Long, Long>> PENDING =
-            new WeakHashMap<World, Map<Long, Long>>();
+    private static final Map<World, WorldTasks> PENDING =
+            new WeakHashMap<World, WorldTasks>();
 
     private FluidTickScheduler() {
     }
@@ -42,15 +42,7 @@ public final class FluidTickScheduler {
         if (world == null || world.isRemote || pos == null) {
             return;
         }
-
-        Map<Long, Long> tasks = PENDING.get(world);
-        if (tasks == null) {
-            tasks = new HashMap<Long, Long>();
-            PENDING.put(world, tasks);
-        }
-
-        long due = world.getTotalWorldTime() + Math.max(1, delay);
-        scheduleAt(world, pos, due);
+        scheduleAt(world, pos, world.getTotalWorldTime() + Math.max(1, delay));
     }
 
     private static void scheduleAt(World world, BlockPos pos, long dueTime) {
@@ -59,20 +51,60 @@ public final class FluidTickScheduler {
         }
 
         long due = Math.max(world.getTotalWorldTime() + 1L, dueTime);
-        Map<Long, Long> tasks = PENDING.get(world);
-        if (tasks == null) {
-            tasks = new HashMap<Long, Long>();
-            PENDING.put(world, tasks);
-        }
-
+        WorldTasks tasks = getTasks(world, true);
         Long key = Long.valueOf(pos.toLong());
-        Long oldDue = tasks.get(key);
+        Long oldDue = tasks.dueByPosition.get(key);
+
+        // Keep the earliest requested update for a position. If an earlier
+        // time replaces a later one, the old queue node becomes stale and is
+        // ignored when it reaches the head.
         if (oldDue == null || due < oldDue.longValue()) {
-            tasks.put(key, Long.valueOf(due));
+            tasks.dueByPosition.put(key, Long.valueOf(due));
+            tasks.queue.offer(new ScheduledFluidTick(pos.toLong(), due));
+
             ChunkFluidData data = ChunkFluidData.get(world);
             if (data != null) {
-                data.putScheduledTick(pos, dueTime);
+                data.putScheduledTick(pos, due);
             }
+        }
+    }
+
+    private static WorldTasks getTasks(World world, boolean create) {
+        WorldTasks tasks = PENDING.get(world);
+        if (tasks == null && create) {
+            tasks = new WorldTasks();
+            PENDING.put(world, tasks);
+        }
+        return tasks;
+    }
+
+    private static final class WorldTasks {
+        private final Map<Long, Long> dueByPosition =
+                new HashMap<Long, Long>();
+        private final PriorityQueue<ScheduledFluidTick> queue =
+                new PriorityQueue<ScheduledFluidTick>();
+    }
+
+    private static final class ScheduledFluidTick
+            implements Comparable<ScheduledFluidTick> {
+        private final long packedPosition;
+        private final long dueTime;
+
+        private ScheduledFluidTick(long packedPosition, long dueTime) {
+            this.packedPosition = packedPosition;
+            this.dueTime = dueTime;
+        }
+
+        @Override
+        public int compareTo(ScheduledFluidTick other) {
+            if (dueTime < other.dueTime) {
+                return -1;
+            }
+            if (dueTime > other.dueTime) {
+                return 1;
+            }
+            return packedPosition < other.packedPosition ? -1
+                    : packedPosition == other.packedPosition ? 0 : 1;
         }
     }
 
@@ -83,29 +115,38 @@ public final class FluidTickScheduler {
             return;
         }
 
-        Map<Long, Long> tasks = PENDING.get(event.world);
-        if (tasks == null || tasks.isEmpty()) {
+        WorldTasks tasks = getTasks(event.world, false);
+        if (tasks == null || tasks.queue.isEmpty()) {
             return;
         }
 
         long now = event.world.getTotalWorldTime();
         List<BlockPos> duePositions = new ArrayList<BlockPos>();
-        Iterator<Map.Entry<Long, Long>> iterator = tasks.entrySet().iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<Long, Long> task = iterator.next();
-            if (task.getValue().longValue() > now) {
+
+        // Only inspect entries whose deadline has arrived. Work is O(log N)
+        // when scheduling and O(K log N) for K due entries, instead of scanning
+        // every pending fluid position on every world tick.
+        while (!tasks.queue.isEmpty()
+                && tasks.queue.peek().dueTime <= now) {
+            ScheduledFluidTick scheduled = tasks.queue.poll();
+            Long key = Long.valueOf(scheduled.packedPosition);
+            Long currentDue = tasks.dueByPosition.get(key);
+
+            // A newer earlier deadline may have superseded this queue node.
+            if (currentDue == null
+                    || currentDue.longValue() != scheduled.dueTime) {
                 continue;
             }
 
-            BlockPos pos = BlockPos.fromLong(task.getKey().longValue());
+            BlockPos pos = BlockPos.fromLong(scheduled.packedPosition);
+            tasks.dueByPosition.remove(key);
+
             if (!event.world.isBlockLoaded(pos)) {
-                // Keep the task pending without loading the chunk. Its persisted
-                // due time is restored if the server restarts before the chunk returns.
-                task.setValue(Long.valueOf(now + 20L));
+                // Keep the work persisted and never force-load an unloaded chunk.
+                scheduleAt(event.world, pos, now + 20L);
                 continue;
             }
 
-            iterator.remove();
             ChunkFluidData data = ChunkFluidData.get(event.world);
             if (data != null) {
                 data.removeScheduledTick(pos);
@@ -113,18 +154,16 @@ public final class FluidTickScheduler {
             duePositions.add(pos);
         }
 
-        // Run callbacks only after iteration. Fluid updates can schedule more
-        // waterlogged positions, and mutating the same HashMap from inside the
-        // iterator would otherwise throw ConcurrentModificationException.
+        // Run callbacks only after queue processing. Fluid updates can schedule
+        // new tasks, so they must not mutate this due-entry iteration.
         for (BlockPos pos : duePositions) {
             try {
                 WaterloggedFluidHandler.tick(event.world, pos);
             } catch (RuntimeException error) {
-                // A failed callback must not silently delete a fluid update.
-                // Keep the task alive and retry on the next scheduled cycle.
                 schedule(event.world, pos, 5);
                 if (BleckShlng.LOGGER != null) {
-                    BleckShlng.LOGGER.error("Failed to process scheduled fluid at {}", pos, error);
+                    BleckShlng.LOGGER.error(
+                            "Failed to process scheduled fluid at {}", pos, error);
                 }
             }
         }
@@ -160,9 +199,8 @@ public final class FluidTickScheduler {
         }
     }
 
-    // Pending updates are intentionally retained while chunks unload. The
-    // world tick loop does not load chunks and defers unloaded work; persisted
-    // due times are restored by onChunkLoad after a server restart.
+    // Pending updates are retained while chunks unload. The priority queue
+    // defers them without loading chunks; exact due times remain persisted.
 
     @SubscribeEvent
     public static void onWorldUnload(WorldEvent.Unload event) {
