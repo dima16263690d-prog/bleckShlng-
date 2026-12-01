@@ -1,7 +1,6 @@
 package com.dima16263690d.bleckshlng.coremod;
 
 import net.minecraft.launchwrapper.IClassTransformer;
-import net.minecraftforge.fml.common.asm.transformers.deobf.FMLDeobfuscatingRemapper;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -12,10 +11,14 @@ import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
+
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * Installs the 1.18.2-style liquid block implementations at the original
@@ -23,21 +26,17 @@ import org.objectweb.asm.tree.VarInsnNode;
  * Blocks field types remain unchanged; no post-registration field swapping
  * or registry replacement is performed.
  *
- * The only runtime method hook retained here is the entity-aware source
- * liquid collision surface on Block.addCollisionBoxToList.
+ * Registration is located by its four stable registry ID string constants,
+ * which are unchanged in MCP, SRG and obfuscated bytecode.
  */
 public final class VanillaLiquidTransformer implements IClassTransformer {
     private static final String BLOCK = "net.minecraft.block.Block";
-    private static final String DYNAMIC = "net.minecraft.block.BlockDynamicLiquid";
-    private static final String STATIC = "net.minecraft.block.BlockStaticLiquid";
-    private static final String MATERIAL =
-            "Lnet/minecraft/block/material/Material;";
-    private static final String MATERIAL_CONSTRUCTOR =
-            "(Lnet/minecraft/block/material/Material;)V";
     private static final String FACTORY =
             "com/dima16263690d/bleckshlng/fluid/block/ModernLiquidBlockFactory";
     private static final String HOOK =
             "com/dima16263690d/bleckshlng/fluid/physics/FluidSurfaceCollisionHooks";
+    private static final String MATERIAL =
+            "Lnet/minecraft/block/material/Material;";
 
     private static final String COLLISION_DESC =
             "(Lnet/minecraft/block/state/IBlockState;Lnet/minecraft/world/World;"
@@ -50,6 +49,10 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
                     + "Lnet/minecraft/util/math/AxisAlignedBB;Ljava/util/List;"
                     + "Lnet/minecraft/entity/Entity;Z)Z";
 
+    private static final String[] LIQUID_IDS = {
+            "flowing_water", "water", "flowing_lava", "lava"
+    };
+
     @Override
     public byte[] transform(String name, String transformedName, byte[] basicClass) {
         if (basicClass == null) {
@@ -57,7 +60,7 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         }
 
         String target = transformedName != null ? transformedName : name;
-        if (!BLOCK.equals(target) && !BLOCK.equals(mapInternalName(target))) {
+        if (!isBlockClass(target)) {
             return basicClass;
         }
 
@@ -68,24 +71,19 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
             int changed = 0;
 
             for (MethodNode method : node.methods) {
-                if (isNoArgumentVoidMethod(method) && hasLiquidRegistration(method)) {
+                if (containsAllLiquidIds(method)) {
                     registrationMethodFound = true;
                     changed += replaceLiquidRegistration(method);
                 }
 
-                String mappedName = mapMethodName(node.name, method);
-                if (("addCollisionBoxToList".equals(method.name)
-                        || "addCollisionBoxToList".equals(mappedName)
-                        || "func_185477_a".equals(method.name)
-                        || "func_185477_a".equals(mappedName))
-                        && isCollisionDescriptor(method.desc)) {
+                if (isCollisionMethod(method)) {
                     changed += injectFluidCollisionGuard(method);
                 }
             }
 
             if (!registrationMethodFound) {
                 throw new IllegalStateException(
-                        "Could not locate the vanilla four-liquid registration method");
+                        "Could not locate the four vanilla liquid registry ID constants");
             }
             if (changed == 0) {
                 throw new IllegalStateException(
@@ -102,117 +100,127 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         }
     }
 
-    private static boolean isNoArgumentVoidMethod(MethodNode method) {
-        return "()V".equals(method.desc) || "()V".equals(mapMethodDesc(method.desc));
+    private static boolean isBlockClass(String target) {
+        if (BLOCK.equals(target)) {
+            return true;
+        }
+        // In an obfuscated launch transformedName is normally the MCP name.
+        // This extra check covers launchers that pass only the raw name.
+        return target != null && target.endsWith("/Block")
+                && target.startsWith("net/minecraft/");
     }
 
-    private static boolean isCollisionDescriptor(String descriptor) {
-        return COLLISION_DESC.equals(descriptor)
-                || COLLISION_DESC.equals(mapMethodDesc(descriptor));
-    }
-
-    private static boolean hasLiquidRegistration(MethodNode method) {
+    private static boolean containsAllLiquidIds(MethodNode method) {
+        Set<String> found = new HashSet<String>();
         for (AbstractInsnNode instruction = method.instructions.getFirst();
              instruction != null; instruction = instruction.getNext()) {
-            if (!(instruction instanceof MethodInsnNode)) {
-                continue;
+            if (instruction instanceof LdcInsnNode) {
+                Object value = ((LdcInsnNode) instruction).cst;
+                if (value instanceof String) {
+                    for (String id : LIQUID_IDS) {
+                        if (id.equals(value)) {
+                            found.add(id);
+                        }
+                    }
+                }
             }
+        }
+        return found.size() == LIQUID_IDS.length;
+    }
 
-            MethodInsnNode call = (MethodInsnNode) instruction;
-            if (call.getOpcode() != Opcodes.INVOKESPECIAL
-                    || !isMaterialConstructor(call.desc)) {
-                continue;
+    private static int replaceLiquidRegistration(MethodNode method) {
+        Set<String> replaced = new HashSet<String>();
+
+        for (AbstractInsnNode instruction = method.instructions.getFirst();
+             instruction != null; ) {
+            AbstractInsnNode next = instruction.getNext();
+            if (instruction instanceof LdcInsnNode) {
+                Object value = ((LdcInsnNode) instruction).cst;
+                if (value instanceof String && isLiquidId((String) value)
+                        && !replaced.contains((String) value)) {
+                    String id = (String) value;
+                    MethodInsnNode constructor = findLiquidConstructor(instruction);
+                    if (constructor == null) {
+                        throw new IllegalStateException(
+                                "Could not locate liquid constructor after registry id " + id);
+                    }
+
+                    AbstractInsnNode duplicate = previousDup(constructor);
+                    AbstractInsnNode allocation = duplicate == null
+                            ? null : previousOpcode(duplicate);
+                    if (duplicate == null
+                            || !(allocation instanceof TypeInsnNode)
+                            || allocation.getOpcode() != Opcodes.NEW) {
+                        throw new IllegalStateException(
+                                "Unexpected NEW/DUP sequence for registry id " + id);
+                    }
+
+                    boolean flowing = id.startsWith("flowing_");
+                    String factoryMethod = flowing ? "createFlowing" : "createSource";
+                    String factoryReturn = flowing
+                            ? "Lnet/minecraft/block/BlockDynamicLiquid;"
+                            : "Lnet/minecraft/block/BlockStaticLiquid;";
+
+                    method.instructions.remove(allocation);
+                    method.instructions.remove(duplicate);
+                    method.instructions.set(constructor, new MethodInsnNode(
+                            Opcodes.INVOKESTATIC,
+                            FACTORY,
+                            factoryMethod,
+                            "(" + MATERIAL + ")" + factoryReturn,
+                            false));
+                    replaced.add(id);
+                }
             }
+            instruction = next;
+        }
 
-            if (isDynamicOwner(call.owner) || isSourceOwner(call.owner)) {
+        if (replaced.size() != LIQUID_IDS.length) {
+            throw new IllegalStateException(
+                    "Expected to replace four liquid constructors; replaced " + replaced);
+        }
+        return replaced.size();
+    }
+
+    private static MethodInsnNode findLiquidConstructor(AbstractInsnNode idConstant) {
+        int examined = 0;
+        for (AbstractInsnNode instruction = idConstant.getNext();
+             instruction != null && examined < 40;
+             instruction = instruction.getNext(), examined++) {
+            if (instruction instanceof LdcInsnNode) {
+                Object value = ((LdcInsnNode) instruction).cst;
+                if (value instanceof String && isLiquidId((String) value)) {
+                    return null;
+                }
+            }
+            if (instruction instanceof MethodInsnNode) {
+                MethodInsnNode call = (MethodInsnNode) instruction;
+                if (call.getOpcode() == Opcodes.INVOKESPECIAL
+                        && "<init>".equals(call.name)
+                        && hasSingleMaterialArgument(call.desc)) {
+                    return call;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasSingleMaterialArgument(String descriptor) {
+        return ("(" + MATERIAL + ")V").equals(descriptor)
+                || descriptor != null && descriptor.startsWith("(L")
+                && descriptor.endsWith(")V")
+                && descriptor.indexOf(';') == descriptor.lastIndexOf(';');
+    }
+
+    private static boolean isLiquidId(String id) {
+        for (String candidate : LIQUID_IDS) {
+            if (candidate.equals(id)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean isMaterialConstructor(String descriptor) {
-        return MATERIAL_CONSTRUCTOR.equals(descriptor)
-                || MATERIAL_CONSTRUCTOR.equals(mapMethodDesc(descriptor));
-    }
-
-    private static boolean isDynamicOwner(String owner) {
-        return DYNAMIC.equals(owner) || DYNAMIC.equals(mapInternalName(owner));
-    }
-
-    private static boolean isSourceOwner(String owner) {
-        return STATIC.equals(owner) || STATIC.equals(mapInternalName(owner));
-    }
-
-    /**
-     * Replaces the four constructor expressions inside the vanilla liquid
-     * registration method: two flowing blocks and two source blocks. Each
-     * replacement has the exact superclass return type expected by vanilla.
-     */
-    private static int replaceLiquidRegistration(MethodNode method) {
-        int flowingCount = 0;
-        int sourceCount = 0;
-
-        for (AbstractInsnNode instruction = method.instructions.getFirst();
-             instruction != null; ) {
-            AbstractInsnNode next = instruction.getNext();
-            if (instruction instanceof MethodInsnNode) {
-                MethodInsnNode call = (MethodInsnNode) instruction;
-
-                if (call.getOpcode() == Opcodes.INVOKESPECIAL
-                        && isMaterialConstructor(call.desc)
-                        && (isDynamicOwner(call.owner) || isSourceOwner(call.owner))) {
-                    AbstractInsnNode duplicate = previousDup(call);
-                    AbstractInsnNode allocation = duplicate == null
-                            ? null : previousOpcode(duplicate);
-                    String owner = isDynamicOwner(call.owner) ? DYNAMIC : STATIC;
-
-                    if (duplicate == null
-                            || !(allocation instanceof TypeInsnNode)
-                            || allocation.getOpcode() != Opcodes.NEW
-                            || !(owner.equals(((TypeInsnNode) allocation).desc)
-                            || owner.equals(mapInternalName(((TypeInsnNode) allocation).desc)))) {
-                        throw new IllegalStateException(
-                                "Unexpected liquid constructor bytecode for " + call.owner);
-                    }
-
-                    String factoryMethod;
-                    String factoryReturn;
-                    if (DYNAMIC.equals(owner)) {
-                        factoryMethod = "createFlowing";
-                        factoryReturn = "Lnet/minecraft/block/BlockDynamicLiquid;";
-                        flowingCount++;
-                    } else {
-                        factoryMethod = "createSource";
-                        factoryReturn = "Lnet/minecraft/block/BlockStaticLiquid;";
-                        sourceCount++;
-                    }
-
-                    method.instructions.remove(allocation);
-                    method.instructions.remove(duplicate);
-                    method.instructions.set(call, new MethodInsnNode(
-                            Opcodes.INVOKESTATIC,
-                            FACTORY,
-                            factoryMethod,
-                            "(" + MATERIAL + ")" + factoryReturn,
-                            false));
-                }
-            }
-            instruction = next;
-        }
-
-        if (flowingCount != 2 || sourceCount != 2) {
-            throw new IllegalStateException(
-                    "Expected 2 flowing and 2 source liquid registrations, found "
-                            + flowingCount + " flowing and " + sourceCount + " source");
-        }
-        return flowingCount + sourceCount;
-    }
-
-    /**
-     * The constructor argument (Material.WATER/LAVA) is pushed between DUP
-     * and INVOKESPECIAL, so find the allocation DUP by walking backward.
-     */
     private static AbstractInsnNode previousDup(AbstractInsnNode instruction) {
         AbstractInsnNode previous = previousOpcode(instruction);
         while (previous != null) {
@@ -230,6 +238,22 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
             previous = previous.getPrevious();
         }
         return previous;
+    }
+
+    private static boolean isCollisionMethod(MethodNode method) {
+        boolean nameMatches = "addCollisionBoxToList".equals(method.name)
+                || "func_185477_a".equals(method.name);
+        return nameMatches && (COLLISION_DESC.equals(method.desc)
+                || COLLISION_DESC.equals(mapCollisionDescriptor(method.desc)));
+    }
+
+    private static String mapCollisionDescriptor(String descriptor) {
+        try {
+            return net.minecraftforge.fml.common.asm.transformers.deobf
+                    .FMLDeobfuscatingRemapper.INSTANCE.mapMethodDesc(descriptor);
+        } catch (Throwable ignored) {
+            return descriptor;
+        }
     }
 
     private static int injectFluidCollisionGuard(MethodNode method) {
@@ -263,33 +287,5 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         method.instructions.insert(guard);
         method.maxStack = Math.max(method.maxStack, 8);
         return 1;
-    }
-
-    private static String mapInternalName(String internalName) {
-        if (internalName == null) {
-            return null;
-        }
-        try {
-            return FMLDeobfuscatingRemapper.INSTANCE.map(internalName);
-        } catch (Throwable ignored) {
-            return internalName;
-        }
-    }
-
-    private static String mapMethodName(String owner, MethodNode method) {
-        try {
-            return FMLDeobfuscatingRemapper.INSTANCE.mapMethodName(
-                    owner, method.name, method.desc);
-        } catch (Throwable ignored) {
-            return method.name;
-        }
-    }
-
-    private static String mapMethodDesc(String descriptor) {
-        try {
-            return FMLDeobfuscatingRemapper.INSTANCE.mapMethodDesc(descriptor);
-        } catch (Throwable ignored) {
-            return descriptor;
-        }
     }
 }
