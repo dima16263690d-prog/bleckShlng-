@@ -567,7 +567,10 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
             }
         }
 
-        FluidStateBridge stored = toBridge(fluid);
+        // Legacy vanilla waterloggable blocks model SimpleWaterloggedBlock:
+        // once water enters the host, its FluidState is always a source.
+        FluidStateBridge stored = FluidStateBridge.source(
+                FluidStateBridge.FluidKind.WATER);
         ChunkFluidData data = ChunkFluidData.get(world);
         if (data != null) {
             if (data.putWater(pos, stored)) {
