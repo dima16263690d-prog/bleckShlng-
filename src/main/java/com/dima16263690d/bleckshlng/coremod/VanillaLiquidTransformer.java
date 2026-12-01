@@ -57,7 +57,7 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         }
 
         String target = transformedName != null ? transformedName : name;
-        if (!BLOCK.equals(target)) {
+        if (!BLOCK.equals(target) && !BLOCK.equals(mapInternalName(target))) {
             return basicClass;
         }
 
@@ -68,20 +68,17 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
             int changed = 0;
 
             for (MethodNode method : node.methods) {
-                String mappedDesc = mapMethodDesc(method.desc);
-
-                // Do not depend on MCP/SRG method names. Some Forge remapper
-                // stages expose registerBlocks as an SRG or obfuscated symbol.
-                // Its invariant shape is a no-argument method containing the
-                // four BlockStaticLiquid/BlockDynamicLiquid constructor calls.
-                if ("()V".equals(mappedDesc) && hasLiquidRegistration(method)) {
+                if (isNoArgumentVoidMethod(method) && hasLiquidRegistration(method)) {
                     registrationMethodFound = true;
                     changed += replaceLiquidRegistration(method);
                 }
 
                 String mappedName = mapMethodName(node.name, method);
-                if ("addCollisionBoxToList".equals(mappedName)
-                        && COLLISION_DESC.equals(mappedDesc)) {
+                if (("addCollisionBoxToList".equals(method.name)
+                        || "addCollisionBoxToList".equals(mappedName)
+                        || "func_185477_a".equals(method.name)
+                        || "func_185477_a".equals(mappedName))
+                        && isCollisionDescriptor(method.desc)) {
                     changed += injectFluidCollisionGuard(method);
                 }
             }
@@ -105,6 +102,15 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         }
     }
 
+    private static boolean isNoArgumentVoidMethod(MethodNode method) {
+        return "()V".equals(method.desc) || "()V".equals(mapMethodDesc(method.desc));
+    }
+
+    private static boolean isCollisionDescriptor(String descriptor) {
+        return COLLISION_DESC.equals(descriptor)
+                || COLLISION_DESC.equals(mapMethodDesc(descriptor));
+    }
+
     private static boolean hasLiquidRegistration(MethodNode method) {
         for (AbstractInsnNode instruction = method.instructions.getFirst();
              instruction != null; instruction = instruction.getNext()) {
@@ -114,16 +120,28 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
 
             MethodInsnNode call = (MethodInsnNode) instruction;
             if (call.getOpcode() != Opcodes.INVOKESPECIAL
-                    || !MATERIAL_CONSTRUCTOR.equals(mapMethodDesc(call.desc))) {
+                    || !isMaterialConstructor(call.desc)) {
                 continue;
             }
 
-            String owner = mapInternalName(call.owner);
-            if (DYNAMIC.equals(owner) || STATIC.equals(owner)) {
+            if (isDynamicOwner(call.owner) || isSourceOwner(call.owner)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean isMaterialConstructor(String descriptor) {
+        return MATERIAL_CONSTRUCTOR.equals(descriptor)
+                || MATERIAL_CONSTRUCTOR.equals(mapMethodDesc(descriptor));
+    }
+
+    private static boolean isDynamicOwner(String owner) {
+        return DYNAMIC.equals(owner) || DYNAMIC.equals(mapInternalName(owner));
+    }
+
+    private static boolean isSourceOwner(String owner) {
+        return STATIC.equals(owner) || STATIC.equals(mapInternalName(owner));
     }
 
     /**
@@ -140,23 +158,22 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
             AbstractInsnNode next = instruction.getNext();
             if (instruction instanceof MethodInsnNode) {
                 MethodInsnNode call = (MethodInsnNode) instruction;
-                String owner = mapInternalName(call.owner);
-                String descriptor = mapMethodDesc(call.desc);
 
-                if (Opcodes.INVOKESPECIAL == call.getOpcode()
-                        && MATERIAL_CONSTRUCTOR.equals(descriptor)
-                        && (DYNAMIC.equals(owner) || STATIC.equals(owner))) {
+                if (call.getOpcode() == Opcodes.INVOKESPECIAL
+                        && isMaterialConstructor(call.desc)
+                        && (isDynamicOwner(call.owner) || isSourceOwner(call.owner))) {
                     AbstractInsnNode duplicate = previousDup(call);
                     AbstractInsnNode allocation = duplicate == null
                             ? null : previousOpcode(duplicate);
+                    String owner = isDynamicOwner(call.owner) ? DYNAMIC : STATIC;
 
                     if (duplicate == null
                             || !(allocation instanceof TypeInsnNode)
                             || allocation.getOpcode() != Opcodes.NEW
-                            || !owner.equals(mapInternalName(
-                                    ((TypeInsnNode) allocation).desc))) {
+                            || !(owner.equals(((TypeInsnNode) allocation).desc)
+                            || owner.equals(mapInternalName(((TypeInsnNode) allocation).desc)))) {
                         throw new IllegalStateException(
-                                "Unexpected liquid constructor bytecode for " + owner);
+                                "Unexpected liquid constructor bytecode for " + call.owner);
                     }
 
                     String factoryMethod;
@@ -249,6 +266,9 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
     }
 
     private static String mapInternalName(String internalName) {
+        if (internalName == null) {
+            return null;
+        }
         try {
             return FMLDeobfuscatingRemapper.INSTANCE.map(internalName);
         } catch (Throwable ignored) {
