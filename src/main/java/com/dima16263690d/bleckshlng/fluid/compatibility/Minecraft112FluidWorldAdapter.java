@@ -304,12 +304,17 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
         }
 
         if (incomingMaterial == Material.LAVA
-                && direction == FluidDirection.DOWN
-                && host.getMaterial() == Material.WATER
-                && host.getBlock() instanceof BlockLiquid) {
-            com.dima16263690d.bleckshlng.fluid.engine.FluidMixingHandler
-                    .reactDownward(world, blockPos, host);
-            return;
+                && direction == FluidDirection.DOWN) {
+            FluidState targetFluid = getFluidState(target);
+            if (targetFluid != null && !targetFluid.isEmpty()
+                    && targetFluid.getType().isSame(Fluids.WATER)) {
+                // LavaFluid#spreadTo checks the destination FluidState, not
+                // the host Material. Waterlogged containers fizz but retain
+                // their host block; native LiquidBlocks become stone.
+                com.dima16263690d.bleckshlng.fluid.engine.FluidMixingHandler
+                        .reactDownward(world, blockPos, host);
+                return;
+            }
         }
 
         if (incomingMaterial == Material.WATER
