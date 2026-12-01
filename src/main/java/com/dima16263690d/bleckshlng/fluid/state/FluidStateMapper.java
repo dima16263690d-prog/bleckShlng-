@@ -33,16 +33,17 @@ public final class FluidStateMapper {
             FluidStateBridge.FluidKind kind = liquid.getFluidType().isSame(Fluids.WATER)
                     ? FluidStateBridge.FluidKind.WATER
                     : FluidStateBridge.FluidKind.LAVA;
-            if (liquid.isSourceBlock()) {
+            int metadata = state.getValue(BlockLiquid.LEVEL).intValue();
+            if (liquid.isSourceBlock() || metadata == FluidLevelMapper.SOURCE_METADATA) {
+                // In 1.12.2 ItemBucket writes the flowing block at metadata
+                // zero; its old first tick promoted that value to the static
+                // block. Modern LiquidBlock semantics represent the placed
+                // cell as a source immediately.
                 return FluidStateBridge.source(kind);
             }
 
-            int metadata = state.getValue(BlockLiquid.LEVEL).intValue();
             int amount = FluidLevelMapper.amountFromMetadata(metadata);
             boolean falling = FluidLevelMapper.isFallingMetadata(metadata);
-            // Metadata zero on the flowing block is a full-height flowing
-            // state, not a source. Source identity belongs to the source
-            // block object, as in the modern FluidState model.
             return FluidStateBridge.flowing(kind, amount, falling);
         }
 
