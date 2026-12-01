@@ -10,6 +10,8 @@ import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.IBlockAccess;
+import com.dima16263690d.bleckshlng.fluid.render.FluidOcclusionShape;
+import com.dima16263690d.bleckshlng.fluid.render.FluidOcclusionShapeAdapter;
 
 /** Reads actual collision boxes for fluid pass-through decisions. */
 public final class FluidShapeCalculator {
@@ -85,10 +87,14 @@ public final class FluidShapeCalculator {
         }
         IBlockState firstState = world.getBlockState(pos);
         IBlockState secondState = world.getBlockState(otherPos);
-        List<AxisAlignedBB> firstBoxes = getCollisionBoxes(world, pos, firstState);
-        List<AxisAlignedBB> secondBoxes = getCollisionBoxes(world, otherPos, secondState);
-        boolean occluded = isMergedFaceCoveredExactly(
-                firstBoxes, pos, direction, secondBoxes, otherPos, direction.getOpposite());
+        FluidOcclusionShape firstShape =
+                FluidOcclusionShapeAdapter.getPhysicsFaceShape(
+                        world, world, pos, firstState, direction);
+        FluidOcclusionShape secondShape =
+                FluidOcclusionShapeAdapter.getPhysicsFaceShape(
+                        world, world, otherPos, secondState, direction.getOpposite());
+        boolean occluded = FluidOcclusionShapeAdapter.isMergedFaceCovered(
+                firstShape, secondShape);
         FluidOcclusionCache.putMergedFace(world, pos, direction, occluded);
         return occluded;
     }
