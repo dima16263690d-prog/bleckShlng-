@@ -4,6 +4,11 @@ import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
+import net.minecraft.block.state.IBlockState;
+
+import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
+import com.dima16263690d.bleckshlng.fluid.core.FluidState;
 import net.minecraftforge.fml.common.network.NetworkRegistry;
 import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;
 import net.minecraftforge.fml.relauncher.Side;
@@ -38,6 +43,27 @@ public final class FluidNetwork {
         send(world, pos, null, true);
     }
 
+    private static FluidStateBridge toBridge(FluidState state) {
+        if (state == null || state.isEmpty()) {
+            return null;
+        }
+        if (state.getType().isSame(
+                com.dima16263690d.bleckshlng.fluid.core.Fluids.WATER)) {
+            return state.isSource()
+                    ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
+                    : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
+                            state.getAmount(), state.isFalling());
+        }
+        if (state.getType().isSame(
+                com.dima16263690d.bleckshlng.fluid.core.Fluids.LAVA)) {
+            return state.isSource()
+                    ? FluidStateBridge.source(FluidStateBridge.FluidKind.LAVA)
+                    : FluidStateBridge.flowing(FluidStateBridge.FluidKind.LAVA,
+                            state.getAmount(), state.isFalling());
+        }
+        return null;
+    }
+
     private static void send(World world, BlockPos pos,
                              FluidStateBridge state, boolean removed) {
         if (channel == null || world == null || world.isRemote || pos == null) {
@@ -66,6 +92,41 @@ public final class FluidNetwork {
             if (state != null) {
                 channel.sendTo(new FluidStateSyncMessage(
                         world.provider.getDimension(), pos.toLong(), state, false), player);
+            }
+        }
+
+        // Generic LiquidBlockContainer adapters keep their state in the host
+        // block/block entity rather than ChunkFluidData. Replicate those fluid
+        // states when a player begins tracking the chunk.
+        for (ExtendedBlockStorage section : chunk.getBlockStorageArray()) {
+            if (section == null) {
+                continue;
+            }
+            int baseY = section.getYLocation();
+            for (int localX = 0; localX < 16; localX++) {
+                for (int localY = 0; localY < 16; localY++) {
+                    for (int localZ = 0; localZ < 16; localZ++) {
+                        BlockPos pos = new BlockPos(
+                                (chunk.x << 4) + localX,
+                                baseY + localY,
+                                (chunk.z << 4) + localZ);
+                        if (data.getWater(pos) != null) {
+                            continue;
+                        }
+                        IBlockState host = chunk.getBlockState(pos);
+                        if (!(host.getBlock() instanceof IFluidContainerAdapter)) {
+                            continue;
+                        }
+                        FluidState fluid = ((IFluidContainerAdapter) host.getBlock())
+                                .getContainedFluidState(world, pos, host);
+                        FluidStateBridge state = toBridge(fluid);
+                        if (state != null) {
+                            channel.sendTo(new FluidStateSyncMessage(
+                                    world.provider.getDimension(), pos.toLong(),
+                                    state, false), player);
+                        }
+                    }
+                }
             }
         }
     }
