@@ -15,7 +15,13 @@ import com.dima16263690d.bleckshlng.fluid.core.FluidState;
  * placeFluid only after the modern FlowingFluid rules have accepted the cell.
  */
 public interface IFluidContainerAdapter {
+    /** Returns the fluid currently hosted by this block, or FluidState.EMPTY. */
+    FluidState getContainedFluidState(World world, BlockPos pos, IBlockState state);
+
     boolean canPlaceFluid(World world, BlockPos pos, IBlockState state, Fluid fluid);
 
     boolean placeFluid(World world, BlockPos pos, IBlockState state, FluidState fluidState);
+
+    /** Removes the hosted fluid while preserving the host block. */
+    boolean drainFluid(World world, BlockPos pos, IBlockState state);
 }
