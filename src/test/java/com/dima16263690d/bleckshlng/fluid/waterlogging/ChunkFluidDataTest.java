@@ -41,6 +41,29 @@ public class ChunkFluidDataTest {
     }
 
     @Test
+    public void genericWaterAndLavaContainerStatesSurviveNbtRoundTrip() {
+        ChunkFluidData saved = new ChunkFluidData("bleckshlng_test");
+        BlockPos waterPos = new BlockPos(17, 64, -1);
+        BlockPos lavaPos = new BlockPos(-33, 70, 48);
+
+        assertTrue(saved.putFluid(waterPos,
+                FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER, 4, true)));
+        assertTrue(saved.putFluid(lavaPos,
+                FluidStateBridge.source(FluidStateBridge.FluidKind.LAVA)));
+
+        ChunkFluidData loaded = new ChunkFluidData("bleckshlng_test");
+        loaded.readFromNBT(saved.writeToNBT(new NBTTagCompound()));
+
+        assertEquals(FluidStateBridge.flowing(
+                FluidStateBridge.FluidKind.WATER, 4, true), loaded.getFluid(waterPos));
+        assertEquals(FluidStateBridge.source(
+                FluidStateBridge.FluidKind.LAVA), loaded.getFluid(lavaPos));
+        assertNull("water-only accessor must not expose lava", loaded.getWater(lavaPos));
+        assertEquals(2, loaded.getPositionsInChunk(1, -1).size()
+                + loaded.getPositionsInChunk(-3, 3).size());
+    }
+
+    @Test
     public void chunkIndexIsRebuiltAfterNbtLoad() {
         ChunkFluidData saved = new ChunkFluidData("bleckshlng_test");
         BlockPos first = new BlockPos(17, 64, -1);     // chunk (1, -1)
