@@ -33,9 +33,16 @@ public final class FluidRenderHooks {
         try {
             return WaterloggedChunkMesher.tessellateFluid(access, state, pos, buffer);
         } catch (Throwable error) {
-            // The liquid is still considered handled. Returning false lets the
-            // dispatcher report no emitted vertices without falling back into
-            // the old BlockFluidRenderer implementation.
+            if (com.dima16263690d.bleckshlng.BleckShlng.LOGGER != null) {
+                com.dima16263690d.bleckshlng.BleckShlng.LOGGER.error(
+                        "Modern liquid tessellation failed at {}; trying vanilla liquid rendering",
+                        pos, error);
+            } else {
+                System.err.println("[BleckShlng] Modern liquid tessellation failed at " + pos
+                        + ": " + error.getClass().getName() + ": " + error.getMessage());
+            }
+            // false means "not handled": the transformer continues into the
+            // original BlockRendererDispatcher path as a visible fallback.
             return false;
         }
     }
