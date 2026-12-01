@@ -234,7 +234,8 @@ public final class WaterloggedChunkRenderHooks {
                 Long packed = entry.getKey();
                 FluidStateBridge fluid = entry.getValue();
                 if (packed == null || fluid == null
-                        || fluid.getKind() != FluidStateBridge.FluidKind.WATER) {
+                        || (fluid.getKind() != FluidStateBridge.FluidKind.WATER
+                        && fluid.getKind() != FluidStateBridge.FluidKind.LAVA)) {
                     continue;
                 }
 
