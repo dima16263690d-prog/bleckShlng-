@@ -7,7 +7,9 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 import com.dima16263690d.bleckshlng.fluid.waterlogging.ChunkFluidData;
-import com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable;
+import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
+import com.dima16263690d.bleckshlng.fluid.core.FluidState;
+import com.dima16263690d.bleckshlng.fluid.core.Fluids;
 import com.dima16263690d.bleckshlng.fluid.network.ClientFluidStateCache;
 
 /**
@@ -65,11 +67,29 @@ public final class FluidStateMapper {
             }
         }
 
-        if (state.getBlock() instanceof IFluidWaterloggable) {
-            IFluidWaterloggable adapter = (IFluidWaterloggable) state.getBlock();
-            if (adapter.isWaterlogged(state)) {
-                return FluidStateBridge.source(FluidStateBridge.FluidKind.WATER);
-            }
+        if (state.getBlock() instanceof IFluidContainerAdapter) {
+            IFluidContainerAdapter adapter = (IFluidContainerAdapter) state.getBlock();
+            FluidState contained = adapter.getContainedFluidState(world, pos, state);
+            return toBridge(contained);
+        }
+        return null;
+    }
+
+    private static FluidStateBridge toBridge(FluidState state) {
+        if (state == null || state.isEmpty()) {
+            return null;
+        }
+        if (state.getType().isSame(Fluids.WATER)) {
+            return state.isSource()
+                    ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
+                    : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
+                            state.getAmount(), state.isFalling());
+        }
+        if (state.getType().isSame(Fluids.LAVA)) {
+            return state.isSource()
+                    ? FluidStateBridge.source(FluidStateBridge.FluidKind.LAVA)
+                    : FluidStateBridge.flowing(FluidStateBridge.FluidKind.LAVA,
+                            state.getAmount(), state.isFalling());
         }
         return null;
     }
