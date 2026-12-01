@@ -1,7 +1,6 @@
 package com.dima16263690d.bleckshlng.fluid.physics;
 
 import net.minecraft.block.BlockLiquid;
-import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityBoat;
@@ -12,23 +11,26 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
-import com.dima16263690d.bleckshlng.fluid.geometry.FluidShapeCalculator;
 import com.dima16263690d.bleckshlng.fluid.api.FluidAPI;
+import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
 import com.dima16263690d.bleckshlng.fluid.core.FluidVector;
+import com.dima16263690d.bleckshlng.fluid.geometry.FluidShapeCalculator;
 import com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper;
 
 /**
- * Entity/fluid bridge for water stored inside legacy blocks.
+ * Shared entity/fluid movement bridge.
  *
- * It extends the 1.13.2 "waterlogged counts as water" behavior to the
- * legacy 1.12.2 entity checks. The entity bounds are tested against the free
- * volume inside the host block, and the legacy water-current coefficient
- * (0.014) is applied from the stored source state.
+ * Native replacement liquids and fluids stored in waterlogged/container blocks
+ * are sampled through the same FluidState API. The 1.12.2 BlockLiquid callback
+ * deliberately contributes no current; this class applies the 1.18.2-style
+ * fluid-specific coefficients exactly once after Entity.handleWaterMovement.
  */
 public final class FluidEntityHandler {
     private static final double WATER_PUSH = 0.014D;
+    private static final double LAVA_PUSH_NORMAL = 0.0023333333333333335D;
+    private static final double LAVA_PUSH_ULTRA_WARM = 0.007D;
     private static final double MIN_HORIZONTAL_MOTION = 0.003D;
     private static final double MIN_PUSH = 0.0045D;
     private static final double EPSILON = 0.001D;
@@ -36,12 +38,25 @@ public final class FluidEntityHandler {
     private FluidEntityHandler() {
     }
 
+    /**
+     * Kept as the transformer-facing entry point for compatibility. Despite
+     * the historical name, the pass now handles native water/lava and fluids
+     * held by supported containers.
+     *
+     * @return true only when the entity is intersecting water, preserving the
+     * vanilla meaning of Entity.handleWaterMovement().
+     */
     public static boolean updateWaterloggedMovement(Entity entity) {
+        return updateFluidMovement(entity);
+    }
+
+    public static boolean updateFluidMovement(Entity entity) {
         if (entity == null || entity.world == null
                 || entity.getRidingEntity() instanceof EntityBoat) {
             return false;
         }
 
+        World world = entity.world;
         AxisAlignedBB bounds = entity.getEntityBoundingBox().shrink(EPSILON);
         int minX = MathHelper.floor(bounds.minX);
         int maxX = MathHelper.ceil(bounds.maxX);
@@ -50,12 +65,12 @@ public final class FluidEntityHandler {
         int minZ = MathHelper.floor(bounds.minZ);
         int maxZ = MathHelper.ceil(bounds.maxZ);
 
-        // Match the vanilla/modern rule: never infer fluid state from an
-        // incomplete area touching an unloaded chunk.
+        // Do not infer a partial current from an entity volume crossing an
+        // unloaded chunk. This matches the modern loaded-area safety rule.
         for (int x = minX; x < maxX; x++) {
             for (int y = minY; y < maxY; y++) {
                 for (int z = minZ; z < maxZ; z++) {
-                    if (!entity.world.isBlockLoaded(new BlockPos(x, y, z))) {
+                    if (!world.isBlockLoaded(new BlockPos(x, y, z))) {
                         return false;
                     }
                 }
@@ -63,81 +78,102 @@ public final class FluidEntityHandler {
         }
 
         boolean touchingWater = false;
-        double maxFluidDepth = 0.0D;
-        Vec3d flow = Vec3d.ZERO;
-        int flowSamples = 0;
+        Vec3d waterFlow = Vec3d.ZERO;
+        Vec3d lavaFlow = Vec3d.ZERO;
+        int waterSamples = 0;
+        int lavaSamples = 0;
 
         for (int x = minX; x < maxX; x++) {
             for (int y = minY; y < maxY; y++) {
                 for (int z = minZ; z < maxZ; z++) {
                     BlockPos pos = new BlockPos(x, y, z);
-                    IBlockState blockState = entity.world.getBlockState(pos);
-                    // The vanilla Entity/BlockLiquid hook already applies
-                    // current and buoyancy for these blocks. This extra pass
-                    // must include only water stored inside a host block.
-                    if (blockState.getBlock() instanceof BlockLiquid
-                            || !WaterloggedBlockRegistry.canWaterlog(blockState.getBlock())) {
-                        continue;
-                    }
-                    FluidStateBridge fluid = FluidStateMapper.fromWorld(
-                            entity.world, pos, blockState);
-                    if (fluid == null
-                            || fluid.getKind() != FluidStateBridge.FluidKind.WATER) {
+                    IBlockState blockState = world.getBlockState(pos);
+                    boolean nativeLiquid = blockState.getBlock() instanceof BlockLiquid;
+                    boolean fluidContainer = blockState.getBlock() instanceof IFluidContainerAdapter
+                            || WaterloggedBlockRegistry.canWaterlog(blockState.getBlock());
+                    if (!nativeLiquid && !fluidContainer) {
                         continue;
                     }
 
-                    float nominalHeight = FluidAPI.getFluidHeight(entity.world, pos);
-                    float height = FluidShapeCalculator.getMaxFluidColumnHeight(
-                            entity.world, pos, blockState, bounds, nominalHeight);
+                    FluidStateBridge fluid = FluidStateMapper.fromWorld(world, pos, blockState);
+                    if (fluid == null) {
+                        continue;
+                    }
+
+                    float height = FluidAPI.getFluidHeight(world, pos);
+                    if (height <= 0.0F) {
+                        continue;
+                    }
+
+                    // Native liquid blocks occupy their full fluid column.
+                    // Container fluid is clipped to the free volume left by
+                    // the host collision shape (slabs, stairs, panes, etc.).
+                    if (!nativeLiquid) {
+                        height = FluidShapeCalculator.getMaxFluidColumnHeight(
+                                world, pos, blockState, bounds, height);
+                    }
+
                     double surfaceY = pos.getY() + (double) height;
-                    if (height <= 0.0F || surfaceY < bounds.minY) {
+                    if (height <= 0.0F || surfaceY <= bounds.minY) {
                         continue;
                     }
-
-                    touchingWater = true;
-                    maxFluidDepth = Math.max(maxFluidDepth, surfaceY - bounds.minY);
 
                     double localFluidDepth = surfaceY - bounds.minY;
-                    FluidVector modernFlow = FluidAPI.getFlow(entity.world, pos);
+                    FluidVector modernFlow = FluidAPI.getFlow(world, pos);
                     Vec3d localFlow = new Vec3d(
                             modernFlow.getX(), modernFlow.getY(), modernFlow.getZ());
                     if (localFluidDepth < 0.4D) {
                         localFlow = localFlow.scale(localFluidDepth);
                     }
-                    flow = flow.add(localFlow);
-                    flowSamples++;
+
+                    if (fluid.getKind() == FluidStateBridge.FluidKind.WATER) {
+                        touchingWater = true;
+                        waterFlow = waterFlow.add(localFlow);
+                        waterSamples++;
+                    } else {
+                        lavaFlow = lavaFlow.add(localFlow);
+                        lavaSamples++;
+                    }
                 }
             }
         }
 
-        if (!touchingWater) {
-            return false;
+        if (touchingWater) {
+            entity.fallDistance = 0.0F;
+            entity.extinguish();
         }
 
-        entity.fallDistance = 0.0F;
-        entity.extinguish();
+        applyPush(entity, waterFlow, waterSamples, WATER_PUSH, true);
+        double lavaPush = world.provider.doesWaterVaporize()
+                ? LAVA_PUSH_ULTRA_WARM : LAVA_PUSH_NORMAL;
+        applyPush(entity, lavaFlow, lavaSamples, lavaPush, false);
 
-        if (flow.lengthVector() > 0.0D) {
-            if (flowSamples > 0) {
-                flow = flow.scale(1.0D / (double) flowSamples);
-            }
-            if (!(entity instanceof EntityPlayer)) {
-                flow = flow.normalize();
-            }
-            flow = flow.scale(WATER_PUSH);
+        return touchingWater;
+    }
 
-            if (Math.abs(entity.motionX) < MIN_HORIZONTAL_MOTION
-                    && Math.abs(entity.motionZ) < MIN_HORIZONTAL_MOTION
-                    && flow.lengthVector() < MIN_PUSH) {
-                flow = flow.normalize().scale(MIN_PUSH);
-            }
-
-            entity.motionX += flow.x;
-            entity.motionY += flow.y;
-            entity.motionZ += flow.z;
+    private static void applyPush(Entity entity, Vec3d flow, int samples,
+                                  double coefficient, boolean minimumPush) {
+        if (entity == null || flow == null || samples <= 0
+                || flow.lengthVector() <= 0.0D) {
+            return;
         }
 
-        return true;
+        flow = flow.scale(1.0D / (double) samples);
+        if (!(entity instanceof EntityPlayer)) {
+            flow = flow.normalize();
+        }
+        flow = flow.scale(coefficient);
+
+        if (minimumPush
+                && Math.abs(entity.motionX) < MIN_HORIZONTAL_MOTION
+                && Math.abs(entity.motionZ) < MIN_HORIZONTAL_MOTION
+                && flow.lengthVector() < MIN_PUSH) {
+            flow = flow.normalize().scale(MIN_PUSH);
+        }
+
+        entity.motionX += flow.x;
+        entity.motionY += flow.y;
+        entity.motionZ += flow.z;
     }
 
     public static boolean isInWaterloggedFluid(Entity entity) {
