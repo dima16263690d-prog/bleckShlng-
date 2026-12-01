@@ -22,11 +22,14 @@ import com.dima16263690d.bleckshlng.fluid.physics.FluidEntityHandler;
  */
 public final class FluidCoreHooks {
     private static final Logger LOGGER = LogManager.getLogger("BleckShlng/Fluid");
-    private static final ThreadLocal<Deque<Boolean>> WORLD_BLOCK_SET_CAPTURE =
-            new ThreadLocal<Deque<Boolean>>() {
+    private static final int CAPTURED_WATER = 1;
+    private static final int TARGET_WATERLOGGABLE = 1 << 1;
+
+    private static final ThreadLocal<Deque<Integer>> WORLD_BLOCK_SET_CAPTURE =
+            new ThreadLocal<Deque<Integer>>() {
                 @Override
-                protected Deque<Boolean> initialValue() {
-                    return new ArrayDeque<Boolean>();
+                protected Deque<Integer> initialValue() {
+                    return new ArrayDeque<Integer>();
                 }
             };
 
@@ -34,81 +37,91 @@ public final class FluidCoreHooks {
     }
 
     /**
-     * Records whether this invocation replaces source water with a block
-     * supported by the 1.13/1.18 waterlogging rules.
+     * Captures the fluid that occupies a cell before World#setBlockState.
      *
-     * A ThreadLocal stack is used instead of an injected bytecode local so
-     * existing StackMapTable frames remain untouched. It also supports nested
-     * World.setBlockState calls.
+     * Bit flags retain both facts needed after the mutation:
+     * - the old cell contained water;
+     * - the requested new block is allowed to retain water.
+     *
+     * This also covers replacing a wet single slab with a double slab. In
+     * 1.18.2 the double slab has no WATERLOGGED property, so its old water is
+     * discarded rather than left behind in a sidecar entry.
      */
     public static void beginWorldBlockSet(World world, BlockPos pos,
                                           IBlockState newState) {
-        // Collision boxes are cached on both logical sides. Any block-state
-        // replacement invalidates this position before the new shape is read.
         if (world != null && pos != null) {
             com.dima16263690d.bleckshlng.fluid.geometry.FluidShapeCalculator
                     .invalidate(world, pos);
         }
 
-        boolean captured = false;
+        int capture = 0;
         if (world != null && !world.isRemote && pos != null && newState != null
                 && world.isBlockLoaded(pos)) {
             try {
-                if (com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry
-                        .canWaterlog(newState.getBlock())) {
-                    IBlockState oldState = world.getBlockState(pos);
-                    if (oldState != null && oldState.getMaterial() == Material.WATER) {
-                        captured = true;
-                    } else if (oldState != null) {
-                        // The previous host may already contain water in the
-                        // persistent sidecar or in its own WATERLOGGED state.
-                        FluidStateBridge existingFluid =
-                                com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper
-                                        .fromWorld(world, pos, oldState);
-                        captured = existingFluid != null
-                                && existingFluid.getKind()
-                                == FluidStateBridge.FluidKind.WATER;
+                boolean targetCanWaterlog =
+                        com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry
+                                .canWaterlog(newState.getBlock());
+                IBlockState oldState = world.getBlockState(pos);
+                boolean capturedWater = false;
 
-                        // A native adapter changing WATERLOGGED=true to false
-                        // is an intentional pickup/state transition, not a
-                        // placement into an existing water source.
-                        if (captured && oldState.getBlock() == newState.getBlock()
-                                && oldState.getBlock() instanceof
-                                com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable) {
-                            com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable adapter =
-                                    (com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable)
-                                            oldState.getBlock();
-                            if (adapter.isWaterlogged(oldState)
-                                    && !adapter.isWaterlogged(newState)) {
-                                captured = false;
-                            }
-                        }
+                if (oldState != null && oldState.getMaterial() == Material.WATER) {
+                    capturedWater = true;
+                } else if (oldState != null) {
+                    FluidStateBridge existingFluid =
+                            com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper
+                                    .fromWorld(world, pos, oldState);
+                    capturedWater = existingFluid != null
+                            && existingFluid.getKind()
+                            == FluidStateBridge.FluidKind.WATER;
+                }
+
+                // Changing an adapter from WATERLOGGED=true to false is a
+                // pickup/state transition, not replacing a block with water.
+                if (capturedWater && targetCanWaterlog && oldState != null
+                        && oldState.getBlock() == newState.getBlock()
+                        && oldState.getBlock() instanceof
+                        com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable) {
+                    com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable adapter =
+                            (com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable)
+                                    oldState.getBlock();
+                    if (adapter.isWaterlogged(oldState)
+                            && !adapter.isWaterlogged(newState)) {
+                        capturedWater = false;
                     }
                 }
+
+                if (capturedWater) {
+                    capture |= CAPTURED_WATER;
+                }
+                if (targetCanWaterlog) {
+                    capture |= TARGET_WATERLOGGABLE;
+                }
             } catch (Throwable error) {
-                LOGGER.error("Could not inspect water before placing waterloggable block at {}", pos, error);
+                LOGGER.error("Could not inspect fluid before changing block at {}", pos, error);
             }
         }
 
-        WORLD_BLOCK_SET_CAPTURE.get().push(Boolean.valueOf(captured));
+        WORLD_BLOCK_SET_CAPTURE.get().push(Integer.valueOf(capture));
     }
 
     /**
-     * Completes the capture after World.setBlockState. The original boolean
+     * Completes the capture after World#setBlockState. The original boolean
      * return value is preserved by the transformer.
      */
     public static void onWorldBlockSet(boolean setSucceeded, World world,
                                        BlockPos pos, IBlockState placedState) {
-        Deque<Boolean> captures = WORLD_BLOCK_SET_CAPTURE.get();
+        Deque<Integer> captures = WORLD_BLOCK_SET_CAPTURE.get();
         if (captures.isEmpty()) {
             WORLD_BLOCK_SET_CAPTURE.remove();
             return;
         }
-        boolean capturedWater = captures.pop().booleanValue();
+        int capture = captures.pop().intValue();
         if (captures.isEmpty()) {
             WORLD_BLOCK_SET_CAPTURE.remove();
         }
 
+        boolean capturedWater = (capture & CAPTURED_WATER) != 0;
+        boolean targetCanWaterlog = (capture & TARGET_WATERLOGGABLE) != 0;
         if (!setSucceeded || !capturedWater || world == null || world.isRemote
                 || pos == null || placedState == null || !world.isBlockLoaded(pos)) {
             return;
@@ -116,9 +129,17 @@ public final class FluidCoreHooks {
 
         try {
             IBlockState actualState = world.getBlockState(pos);
-            if (actualState == null || actualState.getBlock() != placedState.getBlock()
-                    || !com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry
-                    .canWaterlog(actualState.getBlock())) {
+            if (actualState == null
+                    || actualState.getBlock() != placedState.getBlock()) {
+                return;
+            }
+
+            boolean actualCanWaterlog =
+                    com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry
+                            .canWaterlog(actualState.getBlock());
+            if (!targetCanWaterlog || !actualCanWaterlog) {
+                com.dima16263690d.bleckshlng.fluid.waterlogging.WaterloggedFluidHandler
+                        .discardStoredFluid(world, pos);
                 return;
             }
 
@@ -135,16 +156,22 @@ public final class FluidCoreHooks {
                 return;
             }
 
-            FluidStateBridge water = FluidStateBridge.source(FluidStateBridge.FluidKind.WATER);
-            if (data.putWater(pos, water)) {
+            FluidStateBridge water =
+                    FluidStateBridge.source(FluidStateBridge.FluidKind.WATER);
+            FluidStateBridge existing = data.getFluid(pos);
+            if (!water.equals(existing)) {
+                data.putWater(pos, water);
                 com.dima16263690d.bleckshlng.fluid.network.FluidNetwork
                         .syncState(world, pos, water);
-                com.dima16263690d.bleckshlng.fluid.waterlogging.FluidTickScheduler
-                        .schedule(world, pos, 5);
                 com.dima16263690d.bleckshlng.fluid.geometry.FluidShapeCalculator
                         .invalidate(world, pos);
                 world.notifyNeighborsOfStateChange(pos, actualState.getBlock(), false);
             }
+            com.dima16263690d.bleckshlng.fluid.waterlogging.FluidTickScheduler
+                    .schedule(world, pos,
+                            Math.max(1, com.dima16263690d.bleckshlng.fluid.core.Fluids.WATER
+                                    .getTickDelay(new com.dima16263690d.bleckshlng.fluid.compatibility
+                                            .Minecraft112FluidWorldAdapter(world))));
         } catch (Throwable error) {
             LOGGER.error("Could not transfer source water into placed block at {}", pos, error);
         }
@@ -152,7 +179,7 @@ public final class FluidCoreHooks {
 
     /** Removes the pending capture when the intercepted method throws. */
     public static void discardWorldBlockSet() {
-        Deque<Boolean> captures = WORLD_BLOCK_SET_CAPTURE.get();
+        Deque<Integer> captures = WORLD_BLOCK_SET_CAPTURE.get();
         if (!captures.isEmpty()) {
             captures.pop();
         }
