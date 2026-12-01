@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 import net.minecraft.util.EnumFacing;
+
+import com.dima16263690d.bleckshlng.BleckShlng;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.event.world.BlockEvent;
@@ -86,7 +88,16 @@ public final class FluidTickScheduler {
         // waterlogged positions, and mutating the same HashMap from inside the
         // iterator would otherwise throw ConcurrentModificationException.
         for (BlockPos pos : duePositions) {
-            WaterloggedFluidHandler.tick(event.world, pos);
+            try {
+                WaterloggedFluidHandler.tick(event.world, pos);
+            } catch (RuntimeException error) {
+                // A failed callback must not silently delete a fluid update.
+                // Keep the task alive and retry on the next scheduled cycle.
+                schedule(event.world, pos, 5);
+                if (BleckShlng.LOGGER != null) {
+                    BleckShlng.LOGGER.error("Failed to process scheduled fluid at {}", pos, error);
+                }
+            }
         }
     }
 
