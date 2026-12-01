@@ -88,7 +88,7 @@ public final class FluidNetwork {
         }
 
         for (BlockPos pos : data.getPositionsInChunk(chunk.x, chunk.z)) {
-            FluidStateBridge state = data.getWater(pos);
+            FluidStateBridge state = data.getFluid(pos);
             if (state != null) {
                 channel.sendTo(new FluidStateSyncMessage(
                         world.provider.getDimension(), pos.toLong(), state, false), player);
@@ -110,7 +110,7 @@ public final class FluidNetwork {
                                 (chunk.x << 4) + localX,
                                 baseY + localY,
                                 (chunk.z << 4) + localZ);
-                        if (data.getWater(pos) != null) {
+                        if (data.getFluid(pos) != null) {
                             continue;
                         }
                         IBlockState host = chunk.getBlockState(pos);
