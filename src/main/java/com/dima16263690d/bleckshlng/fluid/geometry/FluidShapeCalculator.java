@@ -43,11 +43,13 @@ public final class FluidShapeCalculator {
      */
     public static List<AxisAlignedBB> getCollisionBoxes(
             IBlockAccess access, World world, BlockPos pos, IBlockState state) {
-        if (access == null || world == null || pos == null || state == null
-                || !world.isBlockLoaded(pos)) {
+        if (access == null || world == null || pos == null || state == null) {
             return new ArrayList<AxisAlignedBB>(0);
         }
         if (access == world) {
+            if (!world.isBlockLoaded(pos)) {
+                return new ArrayList<AxisAlignedBB>(0);
+            }
             return getCollisionBoxes(world, pos, state);
         }
 
