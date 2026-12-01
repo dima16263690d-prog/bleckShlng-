@@ -1,8 +1,11 @@
 package com.dima16263690d.bleckshlng.fluid.waterlogging;
 
-import java.util.Iterator;
-import java.util.LinkedHashSet;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import net.minecraft.block.BlockDynamicLiquid;
 import net.minecraft.block.BlockLiquid;
@@ -13,6 +16,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.event.world.BlockEvent;
+import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -35,7 +39,10 @@ import com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper;
  */
 @Mod.EventBusSubscriber(modid = BleckShlng.MODID)
 public final class WaterlogPlacementHandler {
-    private static final Set<Pending> PENDING = new LinkedHashSet<Pending>();
+    // Queue is keyed by World identity: dimension IDs are not unique when
+    // integrated servers or multiple worlds are alive at the same time.
+    private static final Map<World, Set<BlockPos>> PENDING =
+            new WeakHashMap<World, Set<BlockPos>>();
 
     private WaterlogPlacementHandler() {
     }
@@ -67,22 +74,33 @@ public final class WaterlogPlacementHandler {
     @SubscribeEvent
     public static void onWorldTick(TickEvent.WorldTickEvent event) {
         if (event.phase != TickEvent.Phase.END || event.world == null
-                || event.world.isRemote || PENDING.isEmpty()) {
+                || event.world.isRemote) {
             return;
         }
         World world = event.world;
-        int dim = world.provider.getDimension();
-        Iterator<Pending> it = PENDING.iterator();
-        while (it.hasNext()) {
-            Pending pending = it.next();
-            if (pending.dimension != dim) {
+        Set<BlockPos> pending = PENDING.get(world);
+        if (pending == null || pending.isEmpty()) {
+            return;
+        }
+
+        // Iterate over a snapshot because tryWaterlogAt() can enqueue work.
+        for (BlockPos pos : new ArrayList<BlockPos>(pending)) {
+            // Keep unloaded positions queued; never force-load a chunk.
+            if (!world.isBlockLoaded(pos)) {
                 continue;
             }
-            it.remove();
-            if (!world.isBlockLoaded(pending.pos)) {
-                continue;
-            }
-            tryWaterlogAt(world, pending.pos, false);
+            pending.remove(pos);
+            tryWaterlogAt(world, pos, false);
+        }
+        if (pending.isEmpty()) {
+            PENDING.remove(world);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onWorldUnload(WorldEvent.Unload event) {
+        if (event.getWorld() != null) {
+            PENDING.remove(event.getWorld());
         }
     }
 
@@ -120,7 +138,12 @@ public final class WaterlogPlacementHandler {
     }
 
     private static void enqueue(World world, BlockPos pos) {
-        PENDING.add(new Pending(world.provider.getDimension(), pos.toImmutable()));
+        Set<BlockPos> pending = PENDING.get(world);
+        if (pending == null) {
+            pending = new HashSet<BlockPos>();
+            PENDING.put(world, pending);
+        }
+        pending.add(pos.toImmutable());
     }
 
     private static boolean hasAdjacentWater(World world, BlockPos pos) {
@@ -162,30 +185,5 @@ public final class WaterlogPlacementHandler {
         }
     }
 
-    private static final class Pending {
-        final int dimension;
-        final BlockPos pos;
 
-        Pending(int dimension, BlockPos pos) {
-            this.dimension = dimension;
-            this.pos = pos;
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            if (this == other) {
-                return true;
-            }
-            if (!(other instanceof Pending)) {
-                return false;
-            }
-            Pending o = (Pending) other;
-            return dimension == o.dimension && pos.equals(o.pos);
-        }
-
-        @Override
-        public int hashCode() {
-            return 31 * dimension + pos.hashCode();
-        }
-    }
 }
