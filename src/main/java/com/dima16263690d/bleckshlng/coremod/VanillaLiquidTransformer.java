@@ -32,6 +32,8 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
     private static final String STATIC = "net.minecraft.block.BlockStaticLiquid";
     private static final String MATERIAL =
             "Lnet/minecraft/block/material/Material;";
+    private static final String MATERIAL_CONSTRUCTOR =
+            "(Lnet/minecraft/block/material/Material;)V";
     private static final String FACTORY =
             "com/dima16263690d/bleckshlng/fluid/block/ModernLiquidBlockFactory";
     private static final String HOOK =
@@ -67,13 +69,17 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
 
             for (MethodNode method : node.methods) {
                 String mappedDesc = mapMethodDesc(method.desc);
-                String mappedName = mapMethodName(node.name, method);
 
-                if ("registerBlocks".equals(mappedName) && "()V".equals(mappedDesc)) {
+                // Do not depend on MCP/SRG method names. Some Forge remapper
+                // stages expose registerBlocks as an SRG or obfuscated symbol.
+                // Its invariant shape is a no-argument method containing the
+                // four BlockStaticLiquid/BlockDynamicLiquid constructor calls.
+                if ("()V".equals(mappedDesc) && hasLiquidRegistration(method)) {
                     registrationMethodFound = true;
                     changed += replaceLiquidRegistration(method);
                 }
 
+                String mappedName = mapMethodName(node.name, method);
                 if ("addCollisionBoxToList".equals(mappedName)
                         && COLLISION_DESC.equals(mappedDesc)) {
                     changed += injectFluidCollisionGuard(method);
@@ -82,7 +88,7 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
 
             if (!registrationMethodFound) {
                 throw new IllegalStateException(
-                        "Could not locate Block.registerBlocks() in the transformed class");
+                        "Could not locate the vanilla four-liquid registration method");
             }
             if (changed == 0) {
                 throw new IllegalStateException(
@@ -99,10 +105,31 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         }
     }
 
+    private static boolean hasLiquidRegistration(MethodNode method) {
+        for (AbstractInsnNode instruction = method.instructions.getFirst();
+             instruction != null; instruction = instruction.getNext()) {
+            if (!(instruction instanceof MethodInsnNode)) {
+                continue;
+            }
+
+            MethodInsnNode call = (MethodInsnNode) instruction;
+            if (call.getOpcode() != Opcodes.INVOKESPECIAL
+                    || !MATERIAL_CONSTRUCTOR.equals(mapMethodDesc(call.desc))) {
+                continue;
+            }
+
+            String owner = mapInternalName(call.owner);
+            if (DYNAMIC.equals(owner) || STATIC.equals(owner)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
-     * Replaces the four constructor expressions inside Block.registerBlocks:
-     * two flowing blocks and two source blocks. Each replacement has the
-     * exact superclass return type expected by the vanilla registration code.
+     * Replaces the four constructor expressions inside the vanilla liquid
+     * registration method: two flowing blocks and two source blocks. Each
+     * replacement has the exact superclass return type expected by vanilla.
      */
     private static int replaceLiquidRegistration(MethodNode method) {
         int flowingCount = 0;
@@ -117,7 +144,7 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
                 String descriptor = mapMethodDesc(call.desc);
 
                 if (Opcodes.INVOKESPECIAL == call.getOpcode()
-                        && "(Lnet/minecraft/block/material/Material;)V".equals(descriptor)
+                        && MATERIAL_CONSTRUCTOR.equals(descriptor)
                         && (DYNAMIC.equals(owner) || STATIC.equals(owner))) {
                     AbstractInsnNode duplicate = previousDup(call);
                     AbstractInsnNode allocation = duplicate == null
@@ -167,8 +194,7 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
 
     /**
      * The constructor argument (Material.WATER/LAVA) is pushed between DUP
-     * and INVOKESPECIAL, so find the allocation DUP by walking backward
-     * instead of assuming it is the immediately preceding opcode.
+     * and INVOKESPECIAL, so find the allocation DUP by walking backward.
      */
     private static AbstractInsnNode previousDup(AbstractInsnNode instruction) {
         AbstractInsnNode previous = previousOpcode(instruction);
