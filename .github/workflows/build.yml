@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/stripped-wood-backport
+      - feature/full-mc1182-fluid-port
       - тест-001
       - fix/1.18-fluid-behavior-audit
       - block
