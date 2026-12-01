@@ -91,7 +91,7 @@ public final class FluidStateMapper {
             stored = ClientFluidStateCache.get(
                     world.provider.getDimension(), pos.toLong());
         } else {
-            ChunkFluidData data = ChunkFluidData.get(world);
+            ChunkFluidData data = ChunkFluidData.getIfPresent(world);
             stored = data == null ? null : data.getFluid(pos);
         }
 
