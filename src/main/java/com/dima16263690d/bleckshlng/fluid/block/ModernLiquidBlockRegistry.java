@@ -209,8 +209,15 @@ public final class ModernLiquidBlockRegistry {
         boolean verified = false;
         try {
             for (Field field : ItemBucket.class.getDeclaredFields()) {
-                if (Block.class.isAssignableFrom(field.getType())
-                        && field.get(item) == replacement) {
+                if (!Block.class.isAssignableFrom(field.getType())) {
+                    continue;
+                }
+
+                // getDeclaredFields() returns fresh Field objects. The
+                // accessibility override set during the replacement loop
+                // does not carry over to this second enumeration.
+                field.setAccessible(true);
+                if (field.get(item) == replacement) {
                     verified = true;
                     break;
                 }
