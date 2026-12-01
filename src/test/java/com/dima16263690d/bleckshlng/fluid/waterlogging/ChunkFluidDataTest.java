@@ -9,6 +9,7 @@ import java.util.List;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -56,6 +57,38 @@ public class ChunkFluidDataTest {
         assertEquals(first, firstChunk.get(0));
         assertEquals(1, secondChunk.size());
         assertEquals(second, secondChunk.get(0));
+    }
+
+    @Test
+    public void scheduledFluidTicksSurviveWorldSavedDataNbtRoundTrip() {
+        ChunkFluidData saved = new ChunkFluidData("bleckshlng_test");
+        BlockPos first = new BlockPos(17, 64, -1);
+        BlockPos second = new BlockPos(-33, 70, 48);
+
+        assertTrue(saved.putScheduledTick(first, 1200L));
+        assertTrue(saved.putScheduledTick(second, 2400L));
+
+        NBTTagCompound nbt = saved.writeToNBT(new NBTTagCompound());
+        ChunkFluidData loaded = new ChunkFluidData("bleckshlng_test");
+        loaded.readFromNBT(nbt);
+
+        assertEquals(1200L, loaded.getScheduledTickTime(first));
+        assertEquals(2400L, loaded.getScheduledTickTime(second));
+        assertEquals(1, loaded.getScheduledTicksInChunk(1, -1).size());
+        assertEquals(1, loaded.getScheduledTicksInChunk(-3, 3).size());
+    }
+
+    @Test
+    public void scheduledFluidTicksKeepTheEarliestDueTime() {
+        ChunkFluidData data = new ChunkFluidData("bleckshlng_test");
+        BlockPos pos = new BlockPos(1, 64, 1);
+
+        assertTrue(data.putScheduledTick(pos, 200L));
+        assertFalse(data.putScheduledTick(pos, 300L));
+        assertTrue(data.putScheduledTick(pos, 100L));
+        assertEquals(100L, data.getScheduledTickTime(pos));
+        assertTrue(data.removeScheduledTick(pos));
+        assertEquals(-1L, data.getScheduledTickTime(pos));
     }
 
     @Test
