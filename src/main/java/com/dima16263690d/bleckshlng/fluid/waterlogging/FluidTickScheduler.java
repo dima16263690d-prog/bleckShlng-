@@ -93,8 +93,8 @@ public final class FluidTickScheduler {
 
             BlockPos pos = BlockPos.fromLong(task.getKey().longValue());
             if (!event.world.isBlockLoaded(pos)) {
-                // A chunk unload removes its tasks; this is a defensive fallback
-                // for a task that became unloaded during the current tick.
+                // Keep the task pending without loading the chunk. Its persisted
+                // due time is restored if the server restarts before the chunk returns.
                 task.setValue(Long.valueOf(now + 20L));
                 continue;
             }
