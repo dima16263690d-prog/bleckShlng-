@@ -159,6 +159,29 @@ public class ChunkFluidData extends WorldSavedData {
             addToChunkIndex(packedPos);
         }
 
+        // New generic sidecar entries are stored separately from the legacy
+        // "water" list so older mod versions never interpret lava as water.
+        NBTTagList fluids = compound.getTagList("fluids", 10);
+        for (int i = 0; i < fluids.tagCount(); i++) {
+            NBTTagCompound entry = fluids.getCompoundTagAt(i);
+            long packedPos = entry.getLong("pos");
+            int amount = entry.hasKey("amount") ? entry.getInteger("amount") : 8;
+            boolean falling = entry.getBoolean("falling");
+            int kindOrdinal = entry.hasKey("kind") ? entry.getInteger("kind") : -1;
+            FluidStateBridge.FluidKind[] kinds = FluidStateBridge.FluidKind.values();
+            if (kindOrdinal < 0 || kindOrdinal >= kinds.length) {
+                continue;
+            }
+            boolean source = entry.hasKey("source")
+                    ? entry.getBoolean("source")
+                    : amount >= FluidLevelMapper.MAX_AMOUNT && !falling;
+            FluidStateBridge state = source
+                    ? FluidStateBridge.source(kinds[kindOrdinal])
+                    : FluidStateBridge.flowing(kinds[kindOrdinal], amount, falling);
+            waterStates.put(Long.valueOf(packedPos), state);
+            addToChunkIndex(packedPos);
+        }
+
         NBTTagList ticks = compound.getTagList("ticks", 10);
         for (int i = 0; i < ticks.tagCount(); i++) {
             NBTTagCompound entry = ticks.getCompoundTagAt(i);
@@ -198,7 +221,8 @@ public class ChunkFluidData extends WorldSavedData {
 
     @Override
     public NBTTagCompound writeToNBT(NBTTagCompound compound) {
-        NBTTagList entries = new NBTTagList();
+        NBTTagList waterEntries = new NBTTagList();
+        NBTTagList fluidEntries = new NBTTagList();
         for (Map.Entry<Long, FluidStateBridge> entry : waterStates.entrySet()) {
             NBTTagCompound tag = new NBTTagCompound();
             tag.setLong("pos", entry.getKey().longValue());
@@ -206,9 +230,14 @@ public class ChunkFluidData extends WorldSavedData {
             tag.setBoolean("falling", entry.getValue().isFalling());
             tag.setBoolean("source", entry.getValue().isSource());
             tag.setInteger("kind", entry.getValue().getKind().ordinal());
-            entries.appendTag(tag);
+            if (entry.getValue().getKind() == FluidStateBridge.FluidKind.WATER) {
+                waterEntries.appendTag(tag);
+            } else {
+                fluidEntries.appendTag(tag);
+            }
         }
-        compound.setTag("water", entries);
+        compound.setTag("water", waterEntries);
+        compound.setTag("fluids", fluidEntries);
 
         NBTTagList ticks = new NBTTagList();
         for (Map.Entry<Long, Long> entry : scheduledTicks.entrySet()) {
