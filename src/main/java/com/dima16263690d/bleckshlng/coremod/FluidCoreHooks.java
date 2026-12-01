@@ -4,7 +4,6 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Random;
 
-import net.minecraft.block.BlockDynamicLiquid;
 import net.minecraft.block.BlockLiquid;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
@@ -238,76 +237,129 @@ public final class FluidCoreHooks {
      * to the vanilla static lava block; unrelated modded liquids remain owned
      * by their original implementation.
      */
-    public static boolean tryReactStaticLava(World world, BlockPos pos,
-                                             IBlockState state) {
-        if (world == null || world.isRemote || pos == null || state == null
-                || !world.isBlockLoaded(pos)) {
+    /**
+     * Terminal adapter for the old BlockLiquid lifecycle callbacks.
+     *
+     * Minecraft 1.12.2 still uses its four registered liquid block instances
+     * to preserve existing saves and metadata. Their onBlockAdded and
+     * neighborChanged implementations must not run the old fluid algorithm:
+     * all fluid transitions are owned by the portable 1.18.2-style core.
+     */
+    public static boolean handleModernLiquidLifecycle(World world, BlockPos pos,
+                                                       IBlockState state) {
+        if (!isNativeWaterOrLava(state)) {
             return false;
         }
+
+        // Client callbacks do not simulate fluids. Suppress the legacy body
+        // there as well so it cannot enqueue a second, version-specific path.
+        if (world == null || pos == null || world.isRemote) {
+            return true;
+        }
+        if (!world.isBlockLoaded(pos)) {
+            return true;
+        }
+
         try {
-            boolean reacted = false;
-            if (state.getBlock() == Blocks.LAVA
-                    || state.getBlock() == Blocks.FLOWING_LAVA) {
-                reacted = com.dima16263690d.bleckshlng.fluid.engine.FluidMixingHandler
-                        .reactAt(world, pos, state);
+            IBlockState current = world.getBlockState(pos);
+            if (!isNativeWaterOrLava(current)) {
+                return true;
             }
 
-            // LiquidBlock#onPlace schedules a first fluid tick for a source.
-            // Flowing BlockDynamicLiquid is already scheduled by its own
-            // update lifecycle; only static source blocks enter this scheduler.
-            if (!reacted) {
-                ModernFluidEngine.scheduleStaticSourceTick(world, pos);
+            // LiquidBlock#neighborChanged / onPlace reaction behavior.
+            if (current.getMaterial() == Material.LAVA
+                    && com.dima16263690d.bleckshlng.fluid.engine.FluidMixingHandler
+                    .reactAt(world, pos, current)) {
+                return true;
             }
-            return reacted;
+
+            // In 1.18.2 LiquidBlock schedules the fluid's first update on
+            // placement and shape/neighbor changes. The scheduler token is
+            // the actual 1.12.2 block, but updateTick is intercepted below.
+            ModernFluidEngine.scheduleFluidTick(world, pos);
+            return true;
         } catch (Throwable error) {
-            LOGGER.error("Fluid lifecycle hook failed at {}; retaining vanilla handling",
+            LOGGER.error("Modern fluid lifecycle failed at {}; vanilla fluid logic remains disabled",
                     pos, error);
-            return false;
+            try {
+                IBlockState current = world.getBlockState(pos);
+                if (isNativeWaterOrLava(current)) {
+                    world.scheduleUpdate(pos, current.getBlock(),
+                            FluidProperties.tickRate(world, current.getMaterial()));
+                }
+            } catch (Throwable retryError) {
+                LOGGER.error("Could not reschedule modern fluid lifecycle at {}", pos, retryError);
+            }
+            return true;
         }
     }
 
-    public static boolean tryUpdateDynamicLiquid(World world, BlockPos pos,
-                                                 IBlockState state, Random random) {
-        // Do not take ownership of client ticks, modded liquids, or unrelated
-        // BlockDynamicLiquid subclasses. Their original vanilla/Forge code runs.
-        if (world == null || world.isRemote || pos == null || state == null
-                || random == null || !(state.getBlock() instanceof BlockDynamicLiquid)
-                || (state.getBlock() != Blocks.FLOWING_WATER
-                && state.getBlock() != Blocks.FLOWING_LAVA)) {
+    /**
+     * Compatibility alias for integrations compiled against the earlier hook.
+     */
+    @Deprecated
+    public static boolean tryReactStaticLava(World world, BlockPos pos,
+                                             IBlockState state) {
+        return handleModernLiquidLifecycle(world, pos, state);
+    }
+
+    private static boolean isNativeWaterOrLava(IBlockState state) {
+        if (state == null) {
             return false;
         }
+        net.minecraft.block.Block block = state.getBlock();
+        return block == Blocks.WATER || block == Blocks.FLOWING_WATER
+                || block == Blocks.LAVA || block == Blocks.FLOWING_LAVA;
+    }
 
-        Material material = state.getMaterial();
-        if (material != Material.WATER && material != Material.LAVA) {
+    /**
+     * Terminal adapter for scheduled liquid updates. Static and flowing water
+     * and lava all use FluidState/FlowingFluid; no BlockStaticLiquid or
+     * BlockDynamicLiquid simulation is allowed to continue.
+     */
+    public static boolean tryUpdateModernLiquid(World world, BlockPos pos,
+                                                IBlockState state, Random random) {
+        if (!isNativeWaterOrLava(state)) {
             return false;
+        }
+        if (world == null || pos == null || random == null || world.isRemote) {
+            return true;
+        }
+        if (!world.isBlockLoaded(pos)) {
+            return true;
         }
 
         try {
-            // Lava fire propagation remains owned by vanilla
-            // BlockStaticLiquid random ticks. Scheduled flow updates must not
-            // synthesize extra fire ticks or make fire frequency depend on
-            // the fluid's spread delay.
-            FluidFlowEngine.tick(world, pos, state, random);
+            IBlockState current = world.getBlockState(pos);
+            if (!isNativeWaterOrLava(current)
+                    || current.getBlock() != state.getBlock()) {
+                return true;
+            }
+            ModernFluidEngine.tick(world, pos);
             return true;
         } catch (Throwable error) {
-            LOGGER.error("Fluid engine failed at {}; suppressing duplicate vanilla update",
+            LOGGER.error("Modern fluid tick failed at {}; suppressing legacy simulation",
                     pos, error);
-
-            // The engine may have already changed neighboring blocks before
-            // an unexpected adapter/mod exception occurred. Running the
-            // vanilla tick in the same call could spread twice or react twice.
-            // Retry only if this exact vanilla fluid block still occupies pos.
             try {
-                if (world.isBlockLoaded(pos)
-                        && world.getBlockState(pos).getBlock() == state.getBlock()) {
-                    world.scheduleUpdate(pos, state.getBlock(),
-                            FluidProperties.tickRate(world, material));
+                IBlockState current = world.getBlockState(pos);
+                if (isNativeWaterOrLava(current)) {
+                    world.scheduleUpdate(pos, current.getBlock(),
+                            FluidProperties.tickRate(world, current.getMaterial()));
                 }
             } catch (Throwable retryError) {
-                LOGGER.error("Could not reschedule failed fluid update at {}", pos, retryError);
+                LOGGER.error("Could not reschedule failed modern fluid tick at {}", pos, retryError);
             }
             return true;
         }
+    }
+
+    /**
+     * Compatibility alias for the previous flowing-only update hook.
+     */
+    @Deprecated
+    public static boolean tryUpdateDynamicLiquid(World world, BlockPos pos,
+                                                 IBlockState state, Random random) {
+        return tryUpdateModernLiquid(world, pos, state, random);
     }
 
     /**
