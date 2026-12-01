@@ -12,7 +12,13 @@ import net.minecraft.world.World;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper;
 
-/** FlowingFluid shortest-slope search using the legacy 1.12.2 block metadata. */
+/**
+ * Legacy metadata-based slope search used only by {@link FluidSpreadEngine}.
+ *
+ * @deprecated The active runtime uses {@link
+ * com.dima16263690d.bleckshlng.fluid.core.FlowingFluid}.
+ */
+@Deprecated
 public final class FlowDirectionSearch {
     private static final int NO_PATH = 1000;
     private FlowDirectionSearch() { }
