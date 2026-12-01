@@ -198,6 +198,13 @@ public final class ModernLiquidBlockRegistry {
         Object base;
         long offset;
         if (Modifier.isStatic(field.getModifiers())) {
+            // Unsafe writes made before <clinit> are overwritten when the
+            // class initializes. Force initialization before changing its
+            // static-final reference, regardless of the caller's access order.
+            Class<?> declaringClass = field.getDeclaringClass();
+            Class.forName(declaringClass.getName(), true,
+                    declaringClass.getClassLoader());
+
             base = unsafeClass.getMethod("staticFieldBase", Field.class)
                     .invoke(unsafe, field);
             offset = ((Long) unsafeClass.getMethod("staticFieldOffset", Field.class)
