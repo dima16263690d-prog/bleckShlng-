@@ -45,10 +45,29 @@ public final class FluidTickScheduler {
         }
 
         long due = world.getTotalWorldTime() + Math.max(1, delay);
+        scheduleAt(world, pos, due);
+    }
+
+    private static void scheduleAt(World world, BlockPos pos, long dueTime) {
+        if (world == null || world.isRemote || pos == null) {
+            return;
+        }
+
+        long due = Math.max(world.getTotalWorldTime() + 1L, dueTime);
+        Map<Long, Long> tasks = PENDING.get(world);
+        if (tasks == null) {
+            tasks = new HashMap<Long, Long>();
+            PENDING.put(world, tasks);
+        }
+
         Long key = Long.valueOf(pos.toLong());
         Long oldDue = tasks.get(key);
         if (oldDue == null || due < oldDue.longValue()) {
             tasks.put(key, Long.valueOf(due));
+            ChunkFluidData data = ChunkFluidData.get(world);
+            if (data != null) {
+                data.putScheduledTick(pos, dueTime);
+            }
         }
     }
 
@@ -81,6 +100,10 @@ public final class FluidTickScheduler {
             }
 
             iterator.remove();
+            ChunkFluidData data = ChunkFluidData.get(event.world);
+            if (data != null) {
+                data.removeScheduledTick(pos);
+            }
             duePositions.add(pos);
         }
 
@@ -113,33 +136,23 @@ public final class FluidTickScheduler {
             return;
         }
 
-        for (BlockPos pos : data.getPositionsInChunk(event.getChunk().x, event.getChunk().z)) {
+        int chunkX = event.getChunk().x;
+        int chunkZ = event.getChunk().z;
+
+        // Restore the exact pending tick set from persistent world data.
+        for (ChunkFluidData.ScheduledTick tick : data.getScheduledTicksInChunk(chunkX, chunkZ)) {
+            scheduleAt(world, tick.getPos(), tick.getDueTime());
+        }
+
+        // Compatibility fallback for sidecar positions written by older saves.
+        for (BlockPos pos : data.getPositionsInChunk(chunkX, chunkZ)) {
             schedule(world, pos, 5);
         }
     }
 
-    @SubscribeEvent
-    public static void onChunkUnload(ChunkEvent.Unload event) {
-        World world = event.getWorld();
-        if (world == null || world.isRemote) {
-            return;
-        }
-
-        Map<Long, Long> tasks = PENDING.get(world);
-        if (tasks == null || tasks.isEmpty()) {
-            return;
-        }
-
-        int chunkX = event.getChunk().x;
-        int chunkZ = event.getChunk().z;
-        Iterator<Long> iterator = tasks.keySet().iterator();
-        while (iterator.hasNext()) {
-            BlockPos pos = BlockPos.fromLong(iterator.next().longValue());
-            if ((pos.getX() >> 4) == chunkX && (pos.getZ() >> 4) == chunkZ) {
-                iterator.remove();
-            }
-        }
-    }
+    // Pending updates are intentionally retained while chunks unload. The
+    // world tick loop does not load chunks and defers unloaded work; persisted
+    // due times are restored by onChunkLoad after a server restart.
 
     @SubscribeEvent
     public static void onWorldUnload(WorldEvent.Unload event) {
