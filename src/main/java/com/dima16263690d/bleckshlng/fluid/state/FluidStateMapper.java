@@ -61,7 +61,7 @@ public final class FluidStateMapper {
             }
         } else {
             ChunkFluidData data = ChunkFluidData.get(world);
-            FluidStateBridge stored = data == null ? null : data.getWater(pos);
+            FluidStateBridge stored = data == null ? null : data.getFluid(pos);
             if (stored != null) {
                 return stored;
             }
