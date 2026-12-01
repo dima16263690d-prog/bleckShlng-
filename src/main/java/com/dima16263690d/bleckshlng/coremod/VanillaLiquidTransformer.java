@@ -133,7 +133,6 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
 
         for (AbstractInsnNode instruction = method.instructions.getFirst();
              instruction != null; ) {
-            AbstractInsnNode next = instruction.getNext();
             if (instruction instanceof LdcInsnNode) {
                 Object value = ((LdcInsnNode) instruction).cst;
                 if (value instanceof String && isLiquidId((String) value)
@@ -172,7 +171,12 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
                     replaced.add(id);
                 }
             }
-            instruction = next;
+
+            // Advance from the still-attached current instruction. The old
+            // implementation cached instruction.getNext() before removing NEW
+            // and DUP; that cached node became detached and stopped the scan
+            // after the first liquid registration.
+            instruction = instruction.getNext();
         }
 
         if (replaced.size() != LIQUID_IDS.length) {
