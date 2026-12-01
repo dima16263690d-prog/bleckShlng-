@@ -42,7 +42,9 @@ public final class FluidState {
 
     public FluidKind getKind() {
         if (isEmpty()) return null;
-        return fluid.isSame(Fluids.WATER) ? FluidKind.WATER : FluidKind.LAVA;
+        if (fluid.isSame(Fluids.WATER)) return FluidKind.WATER;
+        if (fluid.isSame(Fluids.LAVA)) return FluidKind.LAVA;
+        return null;
     }
 
     public boolean isSameKind(FluidKind kind) {
