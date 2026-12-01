@@ -73,8 +73,8 @@ public final class WaterloggedFluidHandler {
 
     /**
      * Updates an already-waterlogged host from the modern FlowingFluid tick.
-     * The host property remains true; the sidecar carries amount/falling data
-     * that legacy block metadata cannot represent.
+     * Like SlabBlock/SimpleWaterloggedBlock in 1.18.2, a boolean WATERLOGGED
+     * property always exposes a full source, regardless of incoming flow level.
      */
     public static boolean updateFluid(IFluidWaterloggable adapter, World world,
                                       BlockPos pos, IBlockState host,
@@ -89,11 +89,6 @@ public final class WaterloggedFluidHandler {
 
         if (!adapter.isWaterlogged(host)) {
             return placeFluid(adapter, world, pos, host, incoming);
-        }
-
-        ChunkFluidData data = ChunkFluidData.get(world);
-        if (data == null) {
-            return false;
         }
 
         // WATERLOGGED has source semantics in 1.18.2, even when the
@@ -227,9 +222,8 @@ public final class WaterloggedFluidHandler {
                     container.getContainedFluidState(world, pos, state);
             if (contained != null && !contained.isEmpty()) {
                 // Older saves can contain a WATERLOGGED property without the
-                // synchronized sidecar entry. Recreate it for chunk rendering
-                // and clients while keeping the container's actual FluidState
-                // as the simulation source of truth.
+                // synchronized sidecar entry. Recreate it using the same source
+                // state returned by SimpleWaterloggedBlock in 1.18.2.
                 if (state.getBlock() instanceof IFluidWaterloggable
                         && contained.getType().isSame(Fluids.WATER)) {
                     ChunkFluidData data = ChunkFluidData.get(world);
