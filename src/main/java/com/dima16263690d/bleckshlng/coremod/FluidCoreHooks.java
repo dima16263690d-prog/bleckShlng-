@@ -138,8 +138,15 @@ public final class FluidCoreHooks {
                     com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry
                             .canWaterlog(actualState.getBlock());
             if (!targetCanWaterlog || !actualCanWaterlog) {
-                com.dima16263690d.bleckshlng.fluid.waterlogging.WaterloggedFluidHandler
-                        .discardStoredFluid(world, pos);
+                // Breaking a waterlogged block exposes its hosted water to
+                // the now-empty cell. The scheduler releases that fluid on
+                // the next tick, matching the 1.18.2 block-removal behavior.
+                // Replacing it with a solid/non-waterloggable block instead
+                // consumes the hosted fluid (for example single -> double slab).
+                if (actualState.getMaterial() != Material.AIR) {
+                    com.dima16263690d.bleckshlng.fluid.waterlogging.WaterloggedFluidHandler
+                            .discardStoredFluid(world, pos);
+                }
                 return;
             }
 
