@@ -70,6 +70,14 @@ public final class ModernLiquidBlockRegistry {
         event.getRegistry().register(lava);
         event.getRegistry().register(flowingLava);
 
+        // Verify the registry map before mutating static API references.
+        // A registry override rejected by Forge must abort startup here rather
+        // than leave different block objects behind registry and Blocks.*.
+        requireRegistryEntry(event, "water", water);
+        requireRegistryEntry(event, "flowing_water", flowingWater);
+        requireRegistryEntry(event, "lava", lava);
+        requireRegistryEntry(event, "flowing_lava", flowingLava);
+
         // Blocks exposes direct static-final references, not registry
         // delegates. Point those four API fields at the newly registered
         // objects so ordinary vanilla call sites receive the replacement.
@@ -78,9 +86,27 @@ public final class ModernLiquidBlockRegistry {
         replaceStaticBlockReference(oldLava, lava);
         replaceStaticBlockReference(oldFlowingLava, flowingLava);
 
+        // Verify the public vanilla API fields now resolve to the exact
+        // instances held by the Forge registry.
+        if (Blocks.WATER != water || Blocks.FLOWING_WATER != flowingWater
+                || Blocks.LAVA != lava || Blocks.FLOWING_LAVA != flowingLava) {
+            throw new IllegalStateException(
+                    "Vanilla Blocks fields do not reference the registered modern liquid blocks");
+        }
+
         registered = true;
         BleckShlng.LOGGER.info(
                 "Installed native modern liquid blocks under the four vanilla water/lava registry names");
+    }
+
+    private static void requireRegistryEntry(RegistryEvent.Register<Block> event,
+                                             String path, Block expected) {
+        ResourceLocation key = new ResourceLocation("minecraft", path);
+        Block actual = event.getRegistry().getValue(key);
+        if (actual != expected) {
+            throw new IllegalStateException(
+                    "Registry entry " + key + " does not reference the modern liquid block");
+        }
     }
 
     private static void replaceStaticBlockReference(Block oldBlock, Block replacement) {
@@ -151,8 +177,10 @@ public final class ModernLiquidBlockRegistry {
 
                 field.setAccessible(true);
                 if (field.get(item) == replacement) {
-                    // Already updated by an earlier registry lifecycle pass.
-                    return;
+                    // Already updated by an earlier registry lifecycle pass;
+                    // count it so the exactly-one-field invariant is still checked.
+                    replaced++;
+                    continue;
                 }
                 Object current = field.get(item);
                 if (current instanceof Block
@@ -173,7 +201,27 @@ public final class ModernLiquidBlockRegistry {
         if (replaced != 1) {
             throw new IllegalStateException(
                     "Expected one contained liquid block field in " + item
-                            + " but replaced " + replaced);
+                            + " but found/replaced " + replaced);
+        }
+
+        // Final read-back is performed after the write loop, including when
+        // the bucket had already been processed by an earlier lifecycle pass.
+        boolean verified = false;
+        try {
+            for (Field field : ItemBucket.class.getDeclaredFields()) {
+                if (Block.class.isAssignableFrom(field.getType())
+                        && field.get(item) == replacement) {
+                    verified = true;
+                    break;
+                }
+            }
+        } catch (Throwable error) {
+            throw new IllegalStateException(
+                    "Could not verify the contained liquid block in " + item, error);
+        }
+        if (!verified) {
+            throw new IllegalStateException(
+                    "Bucket still does not reference the modern liquid block: " + item);
         }
     }
 
