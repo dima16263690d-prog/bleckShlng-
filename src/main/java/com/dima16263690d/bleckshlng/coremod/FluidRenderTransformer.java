@@ -71,10 +71,24 @@ public final class FluidRenderTransformer implements IClassTransformer {
                 || method.name.equals("a"))) {
             return false;
         }
-        return method.desc.startsWith(
-                "(Lnet/minecraft/block/state/IBlockState;Lnet/minecraft/util/math/BlockPos;"
-                        + "Lnet/minecraft/world/IBlockAccess;"
-                        + "Lnet/minecraft/client/renderer/BufferBuilder;)Z");
+
+        // In the deobfuscated development environment the descriptor uses
+        // MCP names. In a production launch the method and argument types may
+        // already be obfuscated. Its invariant signature is exactly four
+        // object arguments and a boolean result.
+        org.objectweb.asm.Type[] arguments =
+                org.objectweb.asm.Type.getArgumentTypes(method.desc);
+        if (!org.objectweb.asm.Type.BOOLEAN_TYPE.equals(
+                org.objectweb.asm.Type.getReturnType(method.desc))
+                || arguments.length != 4) {
+            return false;
+        }
+        for (org.objectweb.asm.Type argument : arguments) {
+            if (argument.getSort() != org.objectweb.asm.Type.OBJECT) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean containsHook(MethodNode method) {
