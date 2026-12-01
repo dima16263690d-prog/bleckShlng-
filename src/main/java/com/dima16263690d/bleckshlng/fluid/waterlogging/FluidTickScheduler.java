@@ -244,6 +244,11 @@ public final class FluidTickScheduler {
                     .getContainedFluidState(world, pos, state);
             if (contained != null && !contained.isEmpty()) {
                 schedule(world, pos, 5);
+            } else {
+                // A container may have been drained by another mod/API.
+                // Clear any previously replicated state instead of leaving
+                // stale fluid geometry in the client chunk cache.
+                FluidNetwork.removeState(world, pos);
             }
         }
     }
