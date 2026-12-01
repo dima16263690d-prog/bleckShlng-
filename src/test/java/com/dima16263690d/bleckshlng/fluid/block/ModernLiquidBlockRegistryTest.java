@@ -11,10 +11,18 @@ import static org.junit.Assert.assertSame;
 public class ModernLiquidBlockRegistryTest {
     private static final class StaticFixture {
         private static final Object VALUE = new Object();
+
+        private static Object readValue() {
+            return VALUE;
+        }
     }
 
     private static final class InstanceFixture {
         private final Object value = new Object();
+
+        private Object readValue() {
+            return value;
+        }
     }
 
     @Test
@@ -25,7 +33,7 @@ public class ModernLiquidBlockRegistryTest {
         Object replacement = new Object();
         writeFinalObjectField(field, null, replacement);
 
-        assertSame(replacement, field.get(null));
+        assertSame(replacement, StaticFixture.readValue());
     }
 
     @Test
@@ -37,7 +45,7 @@ public class ModernLiquidBlockRegistryTest {
         Object replacement = new Object();
         writeFinalObjectField(field, fixture, replacement);
 
-        assertSame(replacement, field.get(fixture));
+        assertSame(replacement, fixture.readValue());
     }
 
     private static void writeFinalObjectField(Field field, Object owner,
