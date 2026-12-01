@@ -180,6 +180,18 @@ public final class FluidCoreHooks {
                 if (actualState.getMaterial() != Material.AIR) {
                     com.dima16263690d.bleckshlng.fluid.waterlogging.WaterloggedFluidHandler
                             .discardStoredFluid(world, pos);
+
+                    // discardStoredFluid also cancels the previous hosted
+                    // update. If this replacement itself is one of the four
+                    // vanilla liquids, restore the new block's first modern
+                    // tick after that cleanup (e.g. FLOWING_WATER -> WATER).
+                    if (actualState.getBlock() == Blocks.WATER
+                            || actualState.getBlock() == Blocks.FLOWING_WATER
+                            || actualState.getBlock() == Blocks.LAVA
+                            || actualState.getBlock() == Blocks.FLOWING_LAVA) {
+                        com.dima16263690d.bleckshlng.fluid.core.ModernFluidEngine
+                                .scheduleFluidTick(world, pos);
+                    }
                 }
                 return;
             }
