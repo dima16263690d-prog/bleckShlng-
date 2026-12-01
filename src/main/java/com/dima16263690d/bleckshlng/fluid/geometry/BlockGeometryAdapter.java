@@ -13,6 +13,9 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import com.dima16263690d.bleckshlng.fluid.waterlogging.ChunkFluidData;
 import com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable;
+import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
+import com.dima16263690d.bleckshlng.fluid.core.Fluid;
+import com.dima16263690d.bleckshlng.fluid.core.Fluids;
 
 /** Adapts legacy material, replaceability and collision geometry to fluid rules. */
 public final class BlockGeometryAdapter {
@@ -39,6 +42,12 @@ public final class BlockGeometryAdapter {
         Material targetMaterial = state.getMaterial();
         Block targetBlock = state.getBlock();
         if (targetMaterial == fluidMaterial) return false;
+
+        if (targetBlock instanceof IFluidContainerAdapter) {
+            Fluid fluid = fluidMaterial == Material.WATER ? Fluids.WATER : Fluids.LAVA;
+            return ((IFluidContainerAdapter) targetBlock)
+                    .canPlaceFluid(world, pos, state, fluid);
+        }
 
         // LiquidBlockContainer is checked before the general exclusions in
         // FlowingFluid.canHoldFluid. Signs and ladders accept water, but their
@@ -90,6 +99,12 @@ public final class BlockGeometryAdapter {
 
         Block targetBlock = state.getBlock();
         Material targetMaterial = state.getMaterial();
+
+        if (targetBlock instanceof IFluidContainerAdapter) {
+            Fluid fluid = fluidMaterial == Material.WATER ? Fluids.WATER : Fluids.LAVA;
+            return ((IFluidContainerAdapter) targetBlock)
+                    .canPlaceFluid(world, pos, state, fluid);
+        }
 
         if (fluidMaterial == Material.WATER
                 && WaterloggedBlockRegistry.canWaterlog(targetBlock)) {
