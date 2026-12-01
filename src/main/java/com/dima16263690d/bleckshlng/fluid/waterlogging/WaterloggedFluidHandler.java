@@ -169,16 +169,15 @@ public final class WaterloggedFluidHandler {
             return;
         }
 
-        if (state.getBlock() instanceof IFluidWaterloggable) {
-            IFluidWaterloggable adapter = (IFluidWaterloggable) state.getBlock();
-            if (adapter.isWaterlogged(state)) {
-                ChunkFluidData data = ChunkFluidData.get(world);
-                if (data != null && data.getWater(pos) == null) {
-                    FluidStateBridge stored = FluidStateBridge.source(
-                            FluidStateBridge.FluidKind.WATER);
-                    data.putWater(pos, stored);
-                    FluidNetwork.syncState(world, pos, stored);
-                }
+        if (state.getBlock() instanceof
+                com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter) {
+            com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter
+                    container =
+                    (com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter)
+                            state.getBlock();
+            com.dima16263690d.bleckshlng.fluid.core.FluidState contained =
+                    container.getContainedFluidState(world, pos, state);
+            if (contained != null && !contained.isEmpty()) {
                 ModernFluidEngine.tick(world, pos);
             } else {
                 ChunkFluidData data = ChunkFluidData.get(world);
