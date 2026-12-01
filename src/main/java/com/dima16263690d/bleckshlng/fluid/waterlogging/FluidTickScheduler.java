@@ -145,9 +145,13 @@ public final class FluidTickScheduler {
             scheduleAt(world, tick.getPos(), tick.getDueTime());
         }
 
-        // Compatibility fallback for sidecar positions written by older saves.
+        // Compatibility fallback for older saves that contain fluid states
+        // but predate persisted tick metadata. Do not shorten a valid modern
+        // due time by scheduling every loaded fluid cell after five ticks.
         for (BlockPos pos : data.getPositionsInChunk(chunkX, chunkZ)) {
-            schedule(world, pos, 5);
+            if (data.getScheduledTickTime(pos) < 0L) {
+                schedule(world, pos, 5);
+            }
         }
     }
 
