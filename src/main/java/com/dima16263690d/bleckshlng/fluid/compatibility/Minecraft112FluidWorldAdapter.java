@@ -207,12 +207,26 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
         if (host.getBlock() instanceof IFluidContainerAdapter) {
             IFluidContainerAdapter container =
                     (IFluidContainerAdapter) host.getBlock();
-            if (container.placeFluid(world, blockPos, host, state)) {
+            FluidState existing = getFluidState(pos);
+            boolean changed;
+            if (existing != null && !existing.isEmpty()) {
+                changed = container.setContainedFluidState(
+                        world, blockPos, host, state);
+            } else if (container.canPlaceFluid(
+                    world, blockPos, host, state.getType())) {
+                changed = container.placeFluid(world, blockPos, host, state);
+            } else {
+                changed = false;
+            }
+            if (changed) {
+                FluidNetwork.syncState(world, blockPos, toBridge(state));
                 FluidShapeCalculator.invalidate(world, blockPos);
                 scheduleFluidTick(pos, state.getType(),
                         state.getType().getTickDelay(this));
-                return;
             }
+            // A LiquidBlockContainer owns its host block. If it rejects the
+            // update, never replace that host with a native LiquidBlock.
+            return;
         }
 
         if (state.getType().isSame(Fluids.WATER)
@@ -281,18 +295,30 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
         IBlockState host = world.getBlockState(blockPos);
         Material incomingMaterial = toMaterial(incoming.getType());
 
-        // LiquidBlockContainer#placeLiquid equivalent. Third-party adapters
-        // may store fluids in their own block state or block entity without
-        // being replaced by the native water/lava blocks.
+        // LiquidBlockContainer equivalent. Existing hosted fluids are
+        // updated through setContainedFluidState; empty containers receive a
+        // new fluid through placeFluid. The adapter retains ownership of host.
         if (host.getBlock() instanceof IFluidContainerAdapter) {
             IFluidContainerAdapter container =
                     (IFluidContainerAdapter) host.getBlock();
-            if (container.canPlaceFluid(world, blockPos, host, incoming.getType())
-                    && container.placeFluid(world, blockPos, host, incoming)) {
+            FluidState existing = getFluidState(target);
+            boolean changed;
+            if (existing != null && !existing.isEmpty()) {
+                changed = container.setContainedFluidState(
+                        world, blockPos, host, incoming);
+            } else if (container.canPlaceFluid(
+                    world, blockPos, host, incoming.getType())) {
+                changed = container.placeFluid(world, blockPos, host, incoming);
+            } else {
+                changed = false;
+            }
+            if (changed) {
+                FluidNetwork.syncState(world, blockPos, toBridge(incoming));
+                FluidShapeCalculator.invalidate(world, blockPos);
                 scheduleFluidTick(target, incoming.getType(),
                         incoming.getType().getTickDelay(this));
-                return;
             }
+            return;
         }
 
         if (incomingMaterial == Material.WATER
