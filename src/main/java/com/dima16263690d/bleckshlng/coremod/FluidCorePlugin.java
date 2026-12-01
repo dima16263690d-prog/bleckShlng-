@@ -5,9 +5,9 @@ import java.util.Map;
 import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin;
 
 /**
- * Loads legacy fluid tick/render transformers. Chunk waterlogging rendering
- * is injected through MixinBooter to avoid depending on an already-started
- * translucent layer.
+ * Loads the native modern liquid renderer and the separate waterlogged-host
+ * compatibility hooks. No transformer is installed on BlockStaticLiquid,
+ * BlockDynamicLiquid, BlockLiquid or BlockFluidRenderer.
  */
 @IFMLLoadingPlugin.MCVersion("1.12.2")
 @IFMLLoadingPlugin.TransformerExclusions({
@@ -17,7 +17,7 @@ public final class FluidCorePlugin implements IFMLLoadingPlugin {
     @Override
     public String[] getASMTransformerClass() {
         return new String[] {
-                "com.dima16263690d.bleckshlng.coremod.FluidTickTransformer",
+                "com.dima16263690d.bleckshlng.coremod.WaterloggedCompatibilityTransformer",
                 "com.dima16263690d.bleckshlng.coremod.FluidRenderTransformer"
         };
     }
