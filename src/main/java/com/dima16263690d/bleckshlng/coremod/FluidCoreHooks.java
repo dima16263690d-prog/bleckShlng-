@@ -2,7 +2,6 @@ package com.dima16263690d.bleckshlng.coremod;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.Random;
 
 import net.minecraft.block.BlockLiquid;
 import net.minecraft.block.material.Material;
@@ -10,15 +9,10 @@ import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.init.Blocks;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.dima16263690d.bleckshlng.fluid.engine.FluidFlowEngine;
-import com.dima16263690d.bleckshlng.fluid.core.ModernFluidEngine;
-import com.dima16263690d.bleckshlng.fluid.core.FluidVector;
-import com.dima16263690d.bleckshlng.fluid.state.FluidProperties;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
 import com.dima16263690d.bleckshlng.fluid.physics.FluidEntityHandler;
 
@@ -165,98 +159,6 @@ public final class FluidCoreHooks {
         if (captures.isEmpty()) {
             WORLD_BLOCK_SET_CAPTURE.remove();
         }
-    }
-
-    /**
-     * 1.12.2 BlockDynamicLiquid inherits Block.randomTick(), which calls
-     * updateTick() and causes extra fluid-flow updates. Modern FluidState keeps
-     * water non-randomly-ticking and gives lava a separate randomTick().
-     *
-     * Suppress the inherited update for both flowing blocks; only flowing lava
-     * runs the dedicated fire-propagation routine here. Scheduled flow updates
-     * continue through tryUpdateDynamicLiquid().
-     */
-    /**
-     * In 1.18.2 both source and flowing lava are randomly ticking FluidStates.
-     * 1.12.2 marks only BlockStaticLiquid lava as random-ticking, so enable the
-     * same flag for the vanilla flowing-lava block. The Block#randomTick
-     * transformer then routes those ticks to LavaRandomTickHandler.
-     */
-    public static void enableFlowingLavaRandomTicks() {
-        try {
-            java.lang.reflect.Method setter = null;
-            String[] names = {"setTickRandomly", "func_149675_a"};
-            for (String name : names) {
-                try {
-                    setter = net.minecraft.block.Block.class.getDeclaredMethod(
-                            name, Boolean.TYPE);
-                    break;
-                } catch (NoSuchMethodException ignored) {
-                    // Try the MCP/SRG method name for the active runtime.
-                }
-            }
-            if (setter == null) {
-                throw new NoSuchMethodException("Block#setTickRandomly(boolean)");
-            }
-            setter.setAccessible(true);
-            setter.invoke(Blocks.FLOWING_LAVA, Boolean.TRUE);
-            LOGGER.info("Enabled 1.18.2-style random ticks for flowing lava");
-        } catch (Throwable error) {
-            LOGGER.error("Could not enable random ticks for flowing lava", error);
-        }
-    }
-
-    public static boolean tryRandomTickDynamicLiquid(
-            net.minecraft.block.Block block, World world, BlockPos pos,
-            IBlockState state, Random random) {
-        return com.dima16263690d.bleckshlng.fluid.compatibility.LiquidBlock112Adapter
-                .randomTick(block, world, pos, state, random);
-    }
-
-    /**
-     * Modern LiquidBlock performs lava/water and basalt checks on neighbor
-     * changes for both source and flowing states. Keep this hook restricted
-     * to the vanilla static lava block; unrelated modded liquids remain owned
-     * by their original implementation.
-     */
-    /**
-     * Terminal adapter for the old BlockLiquid lifecycle callbacks.
-     *
-     * Minecraft 1.12.2 still uses its four registered liquid block instances
-     * to preserve existing saves and metadata. Their onBlockAdded and
-     * neighborChanged implementations must not run the old fluid algorithm:
-     * all fluid transitions are owned by the portable 1.18.2-style core.
-     */
-    public static boolean handleModernLiquidLifecycle(World world, BlockPos pos,
-                                                       IBlockState state) {
-        return com.dima16263690d.bleckshlng.fluid.compatibility.LiquidBlock112Adapter
-                .onPlace(world, pos, state);
-    }
-
-    /**
-     * Compatibility alias for integrations compiled against the earlier hook.
-     */
-    @Deprecated
-    public static boolean tryReactStaticLava(World world, BlockPos pos,
-                                             IBlockState state) {
-        return handleModernLiquidLifecycle(world, pos, state);
-    }
-
-    /**
-     * Terminal adapter for scheduled updates on all four native liquid blocks.
-     * The old static/dynamic tick bodies never execute for vanilla water/lava.
-     */
-    public static boolean tryUpdateModernLiquid(World world, BlockPos pos,
-                                                IBlockState state, Random random) {
-        return com.dima16263690d.bleckshlng.fluid.compatibility.LiquidBlock112Adapter
-                .tick(world, pos, state);
-    }
-
-    /** Compatibility alias for the earlier flowing-only transformer hook. */
-    @Deprecated
-    public static boolean tryUpdateDynamicLiquid(World world, BlockPos pos,
-                                                 IBlockState state, Random random) {
-        return tryUpdateModernLiquid(world, pos, state, random);
     }
 
     /**
@@ -491,30 +393,5 @@ public final class FluidCoreHooks {
         }
     }
 
-    public static Vec3d tryModifyAcceleration(BlockLiquid block, World world,
-                                               BlockPos pos, Entity entity,
-                                               Vec3d originalMotion) {
-        if (block == null || world == null || pos == null || originalMotion == null) {
-            return null;
-        }
 
-        if (block != Blocks.WATER && block != Blocks.FLOWING_WATER
-                && block != Blocks.LAVA && block != Blocks.FLOWING_LAVA) {
-            return null;
-        }
-
-        IBlockState state = world.getBlockState(pos);
-        if (state.getBlock() != block) {
-            return null;
-        }
-
-        try {
-            FluidVector flow = ModernFluidEngine.getFlow(world, pos);
-            return originalMotion.addVector(flow.getX(), flow.getY(), flow.getZ());
-        } catch (Throwable error) {
-            LOGGER.error("Fluid acceleration calculation failed at {}; using vanilla current",
-                    pos, error);
-            return null;
-        }
-    }
 }
