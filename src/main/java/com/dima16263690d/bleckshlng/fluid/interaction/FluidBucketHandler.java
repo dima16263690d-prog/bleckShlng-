@@ -35,6 +35,8 @@ import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
 import com.dima16263690d.bleckshlng.fluid.compatibility.Minecraft112FluidWorldAdapter;
 import com.dima16263690d.bleckshlng.fluid.core.FluidPos;
 import com.dima16263690d.bleckshlng.fluid.waterlogging.FluidTickScheduler;
+import com.dima16263690d.bleckshlng.fluid.network.FluidNetwork;
+import com.dima16263690d.bleckshlng.fluid.geometry.FluidShapeCalculator;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper;
 import com.dima16263690d.bleckshlng.fluid.waterlogging.ChunkFluidData;
@@ -123,6 +125,9 @@ public final class FluidBucketHandler {
             return;
         }
 
+        FluidNetwork.removeState(world, containerPos);
+        FluidShapeCalculator.invalidate(world, containerPos);
+        world.notifyNeighborsOfStateChange(containerPos, host.getBlock(), false);
         FluidAPI.playPickupSound(world, containerPos,
                 contained.getType());
         event.setFilledBucket(filled);
@@ -202,6 +207,10 @@ public final class FluidBucketHandler {
                         .drainFluid(world, containerPos, host)) {
                     ItemStack filled = bucketFor(contained.getType());
                     if (!filled.isEmpty()) {
+                        FluidNetwork.removeState(world, containerPos);
+                        FluidShapeCalculator.invalidate(world, containerPos);
+                        world.notifyNeighborsOfStateChange(
+                                containerPos, host.getBlock(), false);
                         FluidAPI.playPickupSound(world, containerPos, contained.getType());
                         replaceEmptyBucket(player, hand, held, filled);
                         event.setCanceled(true);
@@ -362,6 +371,25 @@ public final class FluidBucketHandler {
         return true;
     }
 
+    private static FluidStateBridge toBridge(FluidState state) {
+        if (state == null || state.isEmpty()) {
+            return null;
+        }
+        if (state.getType().isSame(Fluids.WATER)) {
+            return state.isSource()
+                    ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
+                    : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
+                            state.getAmount(), state.isFalling());
+        }
+        if (state.getType().isSame(Fluids.LAVA)) {
+            return state.isSource()
+                    ? FluidStateBridge.source(FluidStateBridge.FluidKind.LAVA)
+                    : FluidStateBridge.flowing(FluidStateBridge.FluidKind.LAVA,
+                            state.getAmount(), state.isFalling());
+        }
+        return null;
+    }
+
     private static Fluid fluidForBucket(ItemStack stack) {
         if (stack == null || stack.isEmpty()) {
             return null;
@@ -418,6 +446,9 @@ public final class FluidBucketHandler {
         if (!container.placeFluid(world, pos, host, placed)) {
             return false;
         }
+        FluidNetwork.syncState(world, pos, toBridge(placed));
+        FluidShapeCalculator.invalidate(world, pos);
+        world.notifyNeighborsOfStateChange(pos, host.getBlock(), false);
         // Bucket placement must enqueue the first modern fluid tick even for
         // adapters whose own placeFluid implementation only changes blockstate.
         FluidTickScheduler.schedule(world, pos,
