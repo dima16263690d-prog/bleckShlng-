@@ -48,6 +48,24 @@ public class ChunkFluidData extends WorldSavedData {
         super(name);
     }
 
+    /**
+     * Reads existing saved data without creating an empty record. Use this for
+     * probes and cleanup paths that must not create WorldSavedData for normal
+     * block placements or fluid queries.
+     */
+    public static ChunkFluidData getIfPresent(World world) {
+        if (world == null || world.isRemote) {
+            return null;
+        }
+
+        MapStorage storage = world.getPerWorldStorage();
+        if (storage == null) {
+            return null;
+        }
+        return (ChunkFluidData) storage.getOrLoadData(
+                ChunkFluidData.class, DATA_NAME);
+    }
+
     public static ChunkFluidData get(World world) {
         if (world == null || world.isRemote) {
             return null;
