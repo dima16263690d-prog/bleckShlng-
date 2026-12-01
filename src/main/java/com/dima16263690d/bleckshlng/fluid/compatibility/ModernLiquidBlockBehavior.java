@@ -126,9 +126,10 @@ public final class ModernLiquidBlockBehavior {
         if (motion == null) {
             return Vec3d.ZERO;
         }
-        Vec3d flow = getFlow(block, world, pos,
-                world == null || pos == null ? null : world.getBlockState(pos));
-        return motion.addVector(flow.x, flow.y, flow.z);
+        // Entity fluid pushing is centralized in FluidEntityHandler. Returning
+        // the incoming accumulator unchanged prevents BlockLiquid's old
+        // per-block path from applying a second, water-only current.
+        return motion;
     }
 
     public static int tickRate(IModernLiquidBlock block, World world) {
