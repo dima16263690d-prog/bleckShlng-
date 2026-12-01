@@ -319,7 +319,29 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
         if (!isLoaded(pos) || fluid == null || world.isRemote) {
             return;
         }
-        world.scheduleUpdate(toBlockPos(pos), flowingBlock(fluid), Math.max(1, delay));
+
+        BlockPos blockPos = toBlockPos(pos);
+        IBlockState host = world.getBlockState(blockPos);
+        int safeDelay = Math.max(1, delay);
+
+        // Native water/lava blocks keep their registry IDs and metadata for
+        // old-world compatibility. They are only scheduler handles: their
+        // updateTick methods are transformed to call ModernFluidEngine.
+        if (host.getBlock() instanceof BlockLiquid) {
+            world.scheduleUpdate(blockPos, host.getBlock(), safeDelay);
+            return;
+        }
+
+        // A fluid inside an ordinary block has no native liquid-block tick
+        // callback, so it remains on the persistent waterlogged scheduler.
+        ChunkFluidData data = ChunkFluidData.get(world);
+        boolean hasSidecar = data != null && data.getWater(blockPos) != null;
+        if (!hasSidecar && host.getBlock() instanceof IFluidWaterloggable) {
+            hasSidecar = ((IFluidWaterloggable) host.getBlock()).isWaterlogged(host);
+        }
+        if (hasSidecar) {
+            FluidTickScheduler.schedule(world, blockPos, safeDelay);
+        }
     }
 
     @Override
