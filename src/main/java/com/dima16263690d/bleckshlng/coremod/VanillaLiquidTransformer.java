@@ -6,7 +6,6 @@ import net.minecraftforge.fml.common.asm.transformers.deobf.FMLDeobfuscatingRema
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FrameNode;
@@ -15,39 +14,39 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 /**
- * Redirects the lifecycle methods of the existing 1.12.2 vanilla liquids to
- * the portable 1.18.2 fluid engine. The vanilla registry objects and IDs are
- * never replaced.
+ * Installs the 1.18.2-style liquid block implementations at the original
+ * vanilla registration sites. The four registry names/IDs and the declared
+ * Blocks field types remain unchanged; no post-registration field swapping
+ * or registry replacement is performed.
+ *
+ * The only runtime method hook retained here is the entity-aware source
+ * liquid collision surface on Block.addCollisionBoxToList.
  */
 public final class VanillaLiquidTransformer implements IClassTransformer {
-    private static final String BLOCK_BASE = "net.minecraft.block.Block";
-    private static final String BLOCK_LIQUID = "net.minecraft.block.BlockLiquid";
-    private static final String BLOCK_DYNAMIC = "net.minecraft.block.BlockDynamicLiquid";
-    private static final String BLOCK_STATIC = "net.minecraft.block.BlockStaticLiquid";
-    private static final String HOOK = "com/dima16263690d/bleckshlng/coremod/VanillaLiquidHooks";
+    private static final String BLOCK = "net.minecraft.block.Block";
+    private static final String DYNAMIC = "net.minecraft.block.BlockDynamicLiquid";
+    private static final String STATIC = "net.minecraft.block.BlockStaticLiquid";
+    private static final String MATERIAL =
+            "Lnet/minecraft/block/material/Material;";
+    private static final String FACTORY =
+            "com/dima16263690d/bleckshlng/fluid/block/ModernLiquidBlockFactory";
+    private static final String HOOK =
+            "com/dima16263690d/bleckshlng/fluid/physics/FluidSurfaceCollisionHooks";
 
-    private static final String WORLD = "Lnet/minecraft/world/World;";
-    private static final String POS = "Lnet/minecraft/util/math/BlockPos;";
-    private static final String STATE = "Lnet/minecraft/block/state/IBlockState;";
-    private static final String RANDOM = "Ljava/util/Random;";
-    private static final String BLOCK = "Lnet/minecraft/block/Block;";
-    private static final String ENTITY = "Lnet/minecraft/entity/Entity;";
-    private static final String VEC3D = "Lnet/minecraft/util/math/Vec3d;";
-    private static final String ACCESS = "Lnet/minecraft/world/IBlockAccess;";
-
-    private static final String TICK_DESC = "(" + WORLD + POS + STATE + RANDOM + ")V";
-    private static final String COLLISION_DESC = "(" + STATE + WORLD + POS
-            + "Lnet/minecraft/util/math/AxisAlignedBB;Ljava/util/List;" + ENTITY + "Z)V";
+    private static final String COLLISION_DESC =
+            "(Lnet/minecraft/block/state/IBlockState;Lnet/minecraft/world/World;"
+                    + "Lnet/minecraft/util/math/BlockPos;"
+                    + "Lnet/minecraft/util/math/AxisAlignedBB;"
+                    + "Ljava/util/List;Lnet/minecraft/entity/Entity;Z)V";
     private static final String COLLISION_HOOK_DESC =
-            "(Lnet/minecraft/block/Block;" + STATE + WORLD + POS
-                    + "Lnet/minecraft/util/math/AxisAlignedBB;Ljava/util/List;" + ENTITY + "Z)Z";
-    private static final String PLACED_DESC = "(" + WORLD + POS + STATE + ")V";
-    private static final String NEIGHBOR_DESC = "(" + STATE + WORLD + POS + BLOCK + POS + ")V";
-    private static final String FLOW_DESC = "(" + ACCESS + POS + STATE + ")" + VEC3D;
-    private static final String ACCELERATION_DESC = "(" + WORLD + POS + ENTITY + VEC3D + ")" + VEC3D;
+            "(Lnet/minecraft/block/Block;Lnet/minecraft/block/state/IBlockState;"
+                    + "Lnet/minecraft/world/World;Lnet/minecraft/util/math/BlockPos;"
+                    + "Lnet/minecraft/util/math/AxisAlignedBB;Ljava/util/List;"
+                    + "Lnet/minecraft/entity/Entity;Z)Z";
 
     @Override
     public byte[] transform(String name, String transformedName, byte[] basicClass) {
@@ -56,82 +55,151 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         }
 
         String target = transformedName != null ? transformedName : name;
-        boolean base = BLOCK_BASE.equals(target);
-        boolean liquid = BLOCK_LIQUID.equals(target);
-        boolean dynamic = BLOCK_DYNAMIC.equals(target);
-        boolean statik = BLOCK_STATIC.equals(target);
-        if (!base && !liquid && !dynamic && !statik) {
+        if (!BLOCK.equals(target)) {
             return basicClass;
         }
 
         try {
             ClassNode node = new ClassNode();
             new ClassReader(basicClass).accept(node, 0);
+            boolean registrationMethodFound = false;
             int changed = 0;
 
             for (MethodNode method : node.methods) {
                 String mappedDesc = mapMethodDesc(method.desc);
                 String mappedName = mapMethodName(node.name, method);
 
-                if (base && COLLISION_DESC.equals(mappedDesc)
-                        && "addCollisionBoxToList".equals(mappedName)) {
+                if ("registerBlocks".equals(mappedName) && "()V".equals(mappedDesc)) {
+                    registrationMethodFound = true;
+                    changed += replaceLiquidRegistration(method);
+                }
+
+                if ("addCollisionBoxToList".equals(mappedName)
+                        && COLLISION_DESC.equals(mappedDesc)) {
                     changed += injectFluidCollisionGuard(method);
-                } else if ((liquid || dynamic || statik) && TICK_DESC.equals(mappedDesc)
-                        && "randomDisplayTick".equals(mappedName)) {
-                    changed += replace(method, "onAnimateTick",
-                            "(Lnet/minecraft/block/BlockLiquid;" + WORLD + POS + STATE + RANDOM + ")V");
-                } else if (dynamic && TICK_DESC.equals(mappedDesc)) {
-                    changed += replace(method, "onDynamicTick",
-                            "(Lnet/minecraft/block/BlockDynamicLiquid;" + WORLD + POS + STATE + RANDOM + ")V");
-                } else if (statik && TICK_DESC.equals(mappedDesc)) {
-                    changed += replace(method, "onStaticTick",
-                            "(Lnet/minecraft/block/BlockStaticLiquid;" + WORLD + POS + STATE + RANDOM + ")V");
-                } else if (base && TICK_DESC.equals(mappedDesc)
-                        && "randomTick".equals(mappedName)) {
-                    changed += replace(method, "onRandomTick",
-                            "(Lnet/minecraft/block/Block;" + WORLD + POS + STATE + RANDOM + ")V");
-                } else if ((liquid || dynamic) && PLACED_DESC.equals(mappedDesc)
-                        && "onBlockAdded".equals(mappedName)) {
-                    changed += replace(method, "onBlockAdded",
-                            "(Lnet/minecraft/block/BlockLiquid;" + WORLD + POS + STATE + ")V");
-                } else if ((liquid || statik) && NEIGHBOR_DESC.equals(mappedDesc)
-                        && "neighborChanged".equals(mappedName)) {
-                    changed += replace(method, "onNeighborChanged",
-                            "(Lnet/minecraft/block/BlockLiquid;" + STATE + WORLD + POS + BLOCK + POS + ")V");
-                } else if (liquid && FLOW_DESC.equals(mappedDesc)
-                        && "getFlow".equals(mappedName)) {
-                    changed += replace(method, "getFlow",
-                            "(Lnet/minecraft/block/BlockLiquid;" + ACCESS + POS + STATE + ")" + VEC3D,
-                            Opcodes.ARETURN);
-                } else if (liquid && ACCELERATION_DESC.equals(mappedDesc)
-                        && "modifyAcceleration".equals(mappedName)) {
-                    changed += replace(method, "modifyAcceleration",
-                            "(Lnet/minecraft/block/BlockLiquid;" + WORLD + POS + ENTITY + VEC3D + ")" + VEC3D,
-                            Opcodes.ARETURN);
                 }
             }
 
-            if (changed == 0) {
-                return basicClass;
+            if (!registrationMethodFound) {
+                throw new IllegalStateException(
+                        "Could not locate Block.registerBlocks() in the transformed class");
             }
+            if (changed == 0) {
+                throw new IllegalStateException(
+                        "No liquid registration or collision hook was installed");
+            }
+
             ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             node.accept(writer);
             return writer.toByteArray();
         } catch (Throwable error) {
-            System.err.println("[BleckShlng] Vanilla liquid transformer failed for "
+            System.err.println("[BleckShlng] Could not install modern liquid blocks in "
                     + target + ": " + error.getClass().getName() + ": " + error.getMessage());
             return basicClass;
         }
     }
 
-    private static int injectFluidCollisionGuard(MethodNode method) {
-        for (AbstractInsnNode instruction = method.instructions.getFirst(); instruction != null;
-             instruction = instruction.getNext()) {
+    /**
+     * Replaces the four constructor expressions inside Block.registerBlocks:
+     * two flowing blocks and two source blocks. Each replacement has the
+     * exact superclass return type expected by the vanilla registration code.
+     */
+    private static int replaceLiquidRegistration(MethodNode method) {
+        int flowingCount = 0;
+        int sourceCount = 0;
+
+        for (AbstractInsnNode instruction = method.instructions.getFirst();
+             instruction != null; ) {
+            AbstractInsnNode next = instruction.getNext();
             if (instruction instanceof MethodInsnNode) {
                 MethodInsnNode call = (MethodInsnNode) instruction;
-                if (HOOK.equals(call.owner) && "tryAddFluidSurface".equals(call.name)) return 0;
+                String owner = mapInternalName(call.owner);
+                String descriptor = mapMethodDesc(call.desc);
+
+                if (Opcodes.INVOKESPECIAL == call.getOpcode()
+                        && "(Lnet/minecraft/block/material/Material;)V".equals(descriptor)
+                        && (DYNAMIC.equals(owner) || STATIC.equals(owner))) {
+                    AbstractInsnNode duplicate = previousDup(call);
+                    AbstractInsnNode allocation = duplicate == null
+                            ? null : previousOpcode(duplicate);
+
+                    if (duplicate == null
+                            || !(allocation instanceof TypeInsnNode)
+                            || allocation.getOpcode() != Opcodes.NEW
+                            || !owner.equals(mapInternalName(
+                                    ((TypeInsnNode) allocation).desc))) {
+                        throw new IllegalStateException(
+                                "Unexpected liquid constructor bytecode for " + owner);
+                    }
+
+                    String factoryMethod;
+                    String factoryReturn;
+                    if (DYNAMIC.equals(owner)) {
+                        factoryMethod = "createFlowing";
+                        factoryReturn = "Lnet/minecraft/block/BlockDynamicLiquid;";
+                        flowingCount++;
+                    } else {
+                        factoryMethod = "createSource";
+                        factoryReturn = "Lnet/minecraft/block/BlockStaticLiquid;";
+                        sourceCount++;
+                    }
+
+                    method.instructions.remove(allocation);
+                    method.instructions.remove(duplicate);
+                    method.instructions.set(call, new MethodInsnNode(
+                            Opcodes.INVOKESTATIC,
+                            FACTORY,
+                            factoryMethod,
+                            "(" + MATERIAL + ")" + factoryReturn,
+                            false));
+                }
+            }
+            instruction = next;
+        }
+
+        if (flowingCount != 2 || sourceCount != 2) {
+            throw new IllegalStateException(
+                    "Expected 2 flowing and 2 source liquid registrations, found "
+                            + flowingCount + " flowing and " + sourceCount + " source");
+        }
+        return flowingCount + sourceCount;
+    }
+
+    /**
+     * The constructor argument (Material.WATER/LAVA) is pushed between DUP
+     * and INVOKESPECIAL, so find the allocation DUP by walking backward
+     * instead of assuming it is the immediately preceding opcode.
+     */
+    private static AbstractInsnNode previousDup(AbstractInsnNode instruction) {
+        AbstractInsnNode previous = previousOpcode(instruction);
+        while (previous != null) {
+            if (previous.getOpcode() == Opcodes.DUP) {
+                return previous;
+            }
+            previous = previousOpcode(previous);
+        }
+        return null;
+    }
+
+    private static AbstractInsnNode previousOpcode(AbstractInsnNode instruction) {
+        AbstractInsnNode previous = instruction == null ? null : instruction.getPrevious();
+        while (previous != null && previous.getOpcode() < 0) {
+            previous = previous.getPrevious();
+        }
+        return previous;
+    }
+
+    private static int injectFluidCollisionGuard(MethodNode method) {
+        for (AbstractInsnNode instruction = method.instructions.getFirst();
+             instruction != null; instruction = instruction.getNext()) {
+            if (instruction instanceof MethodInsnNode) {
+                MethodInsnNode call = (MethodInsnNode) instruction;
+                if (HOOK.equals(call.owner) && "tryAddFluidSurface".equals(call.name)) {
+                    return 0;
+                }
             }
         }
+
         LabelNode vanilla = new LabelNode();
         InsnList guard = new InsnList();
         guard.add(new VarInsnNode(Opcodes.ALOAD, 0));
@@ -147,13 +215,19 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         guard.add(new org.objectweb.asm.tree.JumpInsnNode(Opcodes.IFEQ, vanilla));
         guard.add(new InsnNode(Opcodes.RETURN));
         guard.add(vanilla);
-        // The new branch target is the original method entry. Emit its initial
-        // locals frame because this transformer computes maxs but preserves
-        // the existing StackMapTable rather than recomputing class hierarchy.
+        // We compute maxs but preserve existing stack-map frames.
         guard.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
         method.instructions.insert(guard);
         method.maxStack = Math.max(method.maxStack, 8);
         return 1;
+    }
+
+    private static String mapInternalName(String internalName) {
+        try {
+            return FMLDeobfuscatingRemapper.INSTANCE.map(internalName);
+        } catch (Throwable ignored) {
+            return internalName;
+        }
     }
 
     private static String mapMethodName(String owner, MethodNode method) {
@@ -171,38 +245,5 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         } catch (Throwable ignored) {
             return descriptor;
         }
-    }
-
-    /**
-     * Replaces one instance method with a static bridge call. All intercepted
-     * method parameters are object references, so local slots are consecutive.
-     */
-    private static int replace(MethodNode method, String hookName,
-                               String hookDescriptor) {
-        return replace(method, hookName, hookDescriptor, Opcodes.RETURN);
-    }
-
-    private static int replace(MethodNode method, String hookName,
-                               String hookDescriptor, int returnOpcode) {
-        InsnList body = new InsnList();
-        body.add(new VarInsnNode(Opcodes.ALOAD, 0));
-
-        int local = 1;
-        for (Type argument : Type.getArgumentTypes(method.desc)) {
-            body.add(new VarInsnNode(argument.getOpcode(Opcodes.ILOAD), local));
-            local += argument.getSize();
-        }
-
-        body.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
-                HOOK, hookName, hookDescriptor, false));
-        body.add(new InsnNode(returnOpcode));
-
-        method.instructions.clear();
-        method.instructions.add(body);
-        method.tryCatchBlocks.clear();
-        method.localVariables = null;
-        method.maxStack = Math.max(2, Type.getArgumentTypes(method.desc).length + 1);
-        method.maxLocals = Math.max(method.maxLocals, local);
-        return 1;
     }
 }

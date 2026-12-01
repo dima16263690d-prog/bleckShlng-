@@ -13,11 +13,10 @@ import com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry;
 import com.dima16263690d.bleckshlng.fluid.compatibility.IModernLiquidBlock;
 import com.dima16263690d.bleckshlng.fluid.core.FluidState;
 import com.dima16263690d.bleckshlng.fluid.core.Fluids;
-import com.dima16263690d.bleckshlng.fluid.state.FluidLevelMapper;
 import com.dima16263690d.bleckshlng.fluid.network.ClientFluidStateCache;
 
 /**
- * Reads a fluid state from either the legacy BlockLiquid metadata or the
+ * Reads the modern FluidState exposed by native liquid blocks or the
  * persistent waterlogged-state sidecar.
  */
 public final class FluidStateMapper {
@@ -32,21 +31,7 @@ public final class FluidStateMapper {
         if (state.getBlock() instanceof IModernLiquidBlock) {
             IModernLiquidBlock liquid =
                     (IModernLiquidBlock) state.getBlock();
-            FluidStateBridge.FluidKind kind = liquid.getFluidType().isSame(Fluids.WATER)
-                    ? FluidStateBridge.FluidKind.WATER
-                    : FluidStateBridge.FluidKind.LAVA;
-            int metadata = state.getValue(BlockLiquid.LEVEL).intValue();
-            if (liquid.isSourceBlock() || metadata == FluidLevelMapper.SOURCE_METADATA) {
-                // In 1.12.2 ItemBucket writes the flowing block at metadata
-                // zero; its old first tick promoted that value to the static
-                // block. Modern LiquidBlock semantics represent the placed
-                // cell as a source immediately.
-                return FluidStateBridge.source(kind);
-            }
-
-            int amount = FluidLevelMapper.amountFromMetadata(metadata);
-            boolean falling = FluidLevelMapper.isFallingMetadata(metadata);
-            return FluidStateBridge.flowing(kind, amount, falling);
+            return toBridge(liquid.getFluidState(state));
         }
 
         Material material = state.getMaterial();
@@ -132,7 +117,6 @@ public final class FluidStateMapper {
         }
         return null;
     }
-
 
     /**
      * Maps legacy vanilla waterlogging to the 1.18.2 SimpleWaterloggedBlock

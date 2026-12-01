@@ -1,11 +1,12 @@
 package com.dima16263690d.bleckshlng.fluid.block;
 
 /**
- * Compatibility marker retained for older internal integrations.
+ * Compatibility marker for the modern liquid registration subsystem.
  *
- * Vanilla water and lava registry entries are intentionally not replaced.
- * Modern fluid behavior is installed around the existing vanilla liquid
- * classes by the coremod hooks.
+ * The actual native blocks are created by ModernLiquidBlockFactory from
+ * Block.registerBlocks() before vanilla attaches the original registry names
+ * and IDs. No post-registration registry mutation or Blocks field swapping is
+ * required.
  */
 @Deprecated
 public final class ModernLiquidBlockRegistry {

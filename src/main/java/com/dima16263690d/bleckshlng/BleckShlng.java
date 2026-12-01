@@ -4,6 +4,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.SidedProxy;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
 import net.minecraftforge.fml.common.Mod.EventHandler;
+import com.dima16263690d.bleckshlng.fluid.block.ModernLiquidBlockFactory;
 import com.dima16263690d.bleckshlng.fluid.network.FluidNetwork;
 import org.apache.logging.log4j.Logger;
 
@@ -28,10 +29,16 @@ public final class BleckShlng {
     @EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         LOGGER = event.getModLog();
+
+        // Never continue with a half-installed fluid port. This assertion also
+        // catches coremod ordering conflicts before a world is opened.
+        ModernLiquidBlockFactory.validateVanillaBindings();
         FluidNetwork.init();
+
         if (PROXY != null) {
             PROXY.preInit(event);
         }
-        LOGGER.info("{} {} initialized for Minecraft 1.12.2", NAME, VERSION);
+        LOGGER.info("{} {} initialized with modern 1.18.2-style water/lava blocks",
+                NAME, VERSION);
     }
 }

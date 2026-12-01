@@ -5,9 +5,9 @@ import java.util.Map;
 import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin;
 
 /**
- * Loads the native modern liquid renderer and the separate waterlogged-host
- * compatibility hooks. No transformer is installed on BlockStaticLiquid,
- * BlockDynamicLiquid, BlockLiquid or BlockFluidRenderer.
+ * Installs the native liquid-block registration transformer, the separate
+ * waterlogged-host compatibility hooks and the modern liquid renderer.
+ * Vanilla registry names and Blocks field signatures remain unchanged.
  */
 @IFMLLoadingPlugin.MCVersion("1.12.2")
 @IFMLLoadingPlugin.TransformerExclusions({

@@ -16,11 +16,14 @@ import net.minecraft.world.World;
 import com.dima16263690d.bleckshlng.fluid.compatibility.IModernLiquidBlock;
 import com.dima16263690d.bleckshlng.fluid.compatibility.ModernLiquidBlockBehavior;
 import com.dima16263690d.bleckshlng.fluid.core.Fluid;
+import com.dima16263690d.bleckshlng.fluid.core.FluidState;
+import com.dima16263690d.bleckshlng.fluid.core.FlowingFluid;
+import com.dima16263690d.bleckshlng.fluid.state.FluidLevelMapper;
 
 /**
- * Registered flowing-liquid block. Its parent type exists only to preserve the
- * 1.12.2 Blocks.FLOWING_* field signatures. The old updateTick, random tick,
- * placement and neighbor simulation bodies are never called.
+ * Flowing LiquidBlock adapter. The superclass is retained only for the
+ * Minecraft 1.12.2 Blocks.FLOWING_* field signatures. Its old simulation
+ * methods are overridden and never drive the liquid.
  */
 public final class ModernFlowingLiquidBlock extends BlockDynamicLiquid
         implements IModernLiquidBlock {
@@ -41,16 +44,33 @@ public final class ModernFlowingLiquidBlock extends BlockDynamicLiquid
     }
 
     @Override
+    public FluidState getFluidState(IBlockState state) {
+        if (!(fluid instanceof FlowingFluid) || state == null) {
+            return FluidState.EMPTY;
+        }
+
+        int metadata = state.getValue(LEVEL).intValue();
+        FlowingFluid flowing = (FlowingFluid) fluid;
+        if (metadata == FluidLevelMapper.SOURCE_METADATA) {
+            // ItemBucket in 1.12.2 first places FLOWING_* with level zero.
+            // That temporary state represents the modern source fluid.
+            return flowing.getSource().sourceState();
+        }
+
+        return flowing.flowingState(
+                FluidLevelMapper.amountFromMetadata(metadata),
+                FluidLevelMapper.isFallingMetadata(metadata));
+    }
+
+    @Override
     public boolean isSourceBlock() {
         return false;
     }
 
     @Override
     public void onBlockAdded(World world, BlockPos pos, IBlockState state) {
-        // Vanilla ItemBucket places FLOWING_WATER/FLOWING_LAVA at metadata 0.
-        // In the old engine that state was immediately promoted to the static
-        // source block. Preserve that placement contract explicitly: the
-        // modern FluidState must be a source before the first fluid tick.
+        // Bucket placement uses FLOWING_* at metadata zero in 1.12.2.
+        // Normalize it to the modern source block before the first fluid tick.
         if (state.getValue(LEVEL).intValue() == 0) {
             Block sourceBlock = lava ? Blocks.LAVA : Blocks.WATER;
             IBlockState sourceState = sourceBlock.getDefaultState();
@@ -110,8 +130,6 @@ public final class ModernFlowingLiquidBlock extends BlockDynamicLiquid
 
     @Override
     public boolean canCollideCheck(IBlockState state, boolean hitIfLiquid) {
-        // A metadata-zero flowing state is the legacy bucket-placement token
-        // and is normalized to the source block from onBlockAdded.
         return hitIfLiquid && state.getValue(LEVEL).intValue() == 0;
     }
 

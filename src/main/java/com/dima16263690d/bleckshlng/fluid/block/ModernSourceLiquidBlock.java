@@ -14,11 +14,13 @@ import net.minecraft.world.World;
 import com.dima16263690d.bleckshlng.fluid.compatibility.IModernLiquidBlock;
 import com.dima16263690d.bleckshlng.fluid.compatibility.ModernLiquidBlockBehavior;
 import com.dima16263690d.bleckshlng.fluid.core.Fluid;
+import com.dima16263690d.bleckshlng.fluid.core.FluidState;
+import com.dima16263690d.bleckshlng.fluid.core.FlowingFluid;
 
 /**
- * Registered source-liquid block. Its parent type is retained solely because
- * the public Blocks.WATER / Blocks.LAVA fields in 1.12.2 are typed as
- * BlockStaticLiquid. All inherited liquid lifecycle bodies are overridden.
+ * Source LiquidBlock adapter. The superclass is retained only so the
+ * Minecraft 1.12.2 Blocks.WATER / Blocks.LAVA field signatures remain valid.
+ * All fluid semantics are supplied by the modern FluidState/FlowingFluid API.
  */
 public final class ModernSourceLiquidBlock extends BlockStaticLiquid
         implements IModernLiquidBlock {
@@ -36,6 +38,14 @@ public final class ModernSourceLiquidBlock extends BlockStaticLiquid
     @Override
     public Fluid getFluidType() {
         return fluid;
+    }
+
+    @Override
+    public FluidState getFluidState(IBlockState state) {
+        if (fluid instanceof FlowingFluid) {
+            return ((FlowingFluid) fluid).getSource().sourceState();
+        }
+        return FluidState.source(fluid);
     }
 
     @Override
