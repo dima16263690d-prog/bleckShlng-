@@ -63,12 +63,13 @@ public final class WaterlogPlacementHandler {
                     && contained.getType().isSame(Fluids.WATER);
         }
 
-        ChunkFluidData data = ChunkFluidData.get(world);
-        com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge previous =
-                data == null ? null : data.getFluid(pos);
         boolean replacedWaterloggedHost =
                 WaterloggedBlockRegistry.canWaterlog(replacedState.getBlock())
                 || replacedState.getMaterial() == Material.AIR;
+        ChunkFluidData data = replacedWaterloggedHost
+                ? ChunkFluidData.getIfPresent(world) : null;
+        com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge previous =
+                data == null ? null : data.getFluid(pos);
         if (!replacedWater && replacedWaterloggedHost && previous != null) {
             replacedWater = previous.getKind()
                     == com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge.FluidKind.WATER;
