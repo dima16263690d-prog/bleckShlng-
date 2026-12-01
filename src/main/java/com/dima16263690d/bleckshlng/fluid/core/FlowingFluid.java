@@ -256,7 +256,8 @@ public abstract class FlowingFluid extends Fluid {
             if (sourceNeighborCount(world, pos) >= 3) {
                 spreadToSides(world, pos, state);
             }
-        } else if (state.isSource() || !isWaterHole(world, pos, below)) {
+        } else if (state.isSource()
+                || !isWaterHole(world, pos, below, belowState.getType())) {
             spreadToSides(world, pos, state);
         }
     }
@@ -361,7 +362,8 @@ public abstract class FlowingFluid extends Fluid {
         return best;
     }
 
-    private boolean isWaterHole(FluidWorld world, FluidPos from, FluidPos below) {
+    private boolean isWaterHole(FluidWorld world, FluidPos from,
+                                FluidPos below, Fluid candidateFluid) {
         if (!world.isLoaded(from) || !world.isLoaded(below)
                 || !world.canPassThroughWall(from, FluidDirection.DOWN)) {
             return false;
@@ -371,7 +373,8 @@ public abstract class FlowingFluid extends Fluid {
                 && isSame(belowFluid.getType())) {
             return true;
         }
-        return world.canHoldFluid(below, getFlowing());
+        return candidateFluid != null
+                && world.canHoldFluid(below, candidateFluid);
     }
 
     private boolean canPassThrough(FluidWorld world, FluidPos from,
