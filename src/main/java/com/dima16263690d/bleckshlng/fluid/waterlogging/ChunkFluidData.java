@@ -18,11 +18,12 @@ import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
 import com.dima16263690d.bleckshlng.fluid.state.FluidLevelMapper;
 
 /**
- * Persistent per-dimension storage for water held by legacy blocks.
+ * Persistent per-dimension storage for water held by legacy blocks and
+ * the due times of pending fluid updates.
  *
- * 1.12.2 block metadata cannot be expanded safely: this data leaves the
- * original block registry and metadata untouched. It is stored in the
- * dimension's WorldSavedData file and does not force chunks to load.
+ * 1.12.2 block metadata cannot be expanded safely: sidecar fluid state and
+ * scheduler metadata remain outside the original block registry. Both are
+ * stored in WorldSavedData and neither operation forces chunks to load.
  */
 public class ChunkFluidData extends WorldSavedData {
     private static final String DATA_NAME = "bleckshlng_fluid_states";
