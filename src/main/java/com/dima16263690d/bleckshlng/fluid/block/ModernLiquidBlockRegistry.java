@@ -1,0 +1,117 @@
+package com.dima16263690d.bleckshlng.fluid.block;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockDynamicLiquid;
+import net.minecraft.block.BlockStaticLiquid;
+import net.minecraft.block.material.Material;
+import net.minecraft.init.Blocks;
+import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.event.RegistryEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.common.eventhandler.EventPriority;
+import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+
+import com.dima16263690d.bleckshlng.BleckShlng;
+import com.dima16263690d.bleckshlng.fluid.core.Fluids;
+
+/**
+ * Replaces the four vanilla registry entries with the native modern liquid
+ * blocks. The registry names and numeric IDs remain minecraft:water,
+ * minecraft:flowing_water, minecraft:lava and minecraft:flowing_lava.
+ *
+ * The replacement classes extend the corresponding 1.12.2 concrete classes
+ * only so old public field signatures and saved block IDs remain compatible.
+ * They override the liquid lifecycle and never call the old simulation bodies.
+ */
+@Mod.EventBusSubscriber(modid = BleckShlng.MODID)
+public final class ModernLiquidBlockRegistry {
+    private static volatile boolean registered;
+
+    private ModernLiquidBlockRegistry() {
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void registerVanillaLiquidBlocks(RegistryEvent.Register<Block> event) {
+        if (registered) {
+            return;
+        }
+
+        BlockStaticLiquid oldWater = Blocks.WATER;
+        BlockDynamicLiquid oldFlowingWater = Blocks.FLOWING_WATER;
+        BlockStaticLiquid oldLava = Blocks.LAVA;
+        BlockDynamicLiquid oldFlowingLava = Blocks.FLOWING_LAVA;
+
+        ModernSourceLiquidBlock water = new ModernSourceLiquidBlock(
+                Material.WATER, Fluids.WATER, false);
+        ModernFlowingLiquidBlock flowingWater = new ModernFlowingLiquidBlock(
+                Material.WATER, Fluids.WATER, false);
+        ModernSourceLiquidBlock lava = new ModernSourceLiquidBlock(
+                Material.LAVA, Fluids.LAVA, true);
+        ModernFlowingLiquidBlock flowingLava = new ModernFlowingLiquidBlock(
+                Material.LAVA, Fluids.LAVA, true);
+
+        water.setRegistryName(new ResourceLocation("minecraft", "water"));
+        flowingWater.setRegistryName(new ResourceLocation("minecraft", "flowing_water"));
+        lava.setRegistryName(new ResourceLocation("minecraft", "lava"));
+        flowingLava.setRegistryName(new ResourceLocation("minecraft", "flowing_lava"));
+
+        // Forge 1.12.2 permits registry overrides for vanilla names. The
+        // existing entry's numeric ID is retained and BlockCallbacks rebuilds
+        // the state-ID map for the replacement's states.
+        event.getRegistry().register(water);
+        event.getRegistry().register(flowingWater);
+        event.getRegistry().register(lava);
+        event.getRegistry().register(flowingLava);
+
+        // Blocks exposes direct static-final references, not registry
+        // delegates. Point those four API fields at the newly registered
+        // objects so ordinary vanilla call sites receive the replacement.
+        replaceStaticBlockReference(oldWater, water);
+        replaceStaticBlockReference(oldFlowingWater, flowingWater);
+        replaceStaticBlockReference(oldLava, lava);
+        replaceStaticBlockReference(oldFlowingLava, flowingLava);
+
+        registered = true;
+        BleckShlng.LOGGER.info(
+                "Installed native modern liquid blocks under the four vanilla water/lava registry names");
+    }
+
+    private static void replaceStaticBlockReference(Block oldBlock, Block replacement) {
+        int replaced = 0;
+        try {
+            for (Field field : Blocks.class.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())
+                        || !field.getType().isAssignableFrom(replacement.getClass())) {
+                    continue;
+                }
+
+                field.setAccessible(true);
+                if (field.get(null) != oldBlock) {
+                    continue;
+                }
+
+                // Blocks.WATER/LAVA fields are static-final object references.
+                // On the required Java 8 runtime they can be updated reflectively.
+                field.set(null, replacement);
+                replaced++;
+            }
+        } catch (Throwable error) {
+            throw new IllegalStateException(
+                    "Could not replace the vanilla Blocks reference for "
+                            + oldBlock.getRegistryName(), error);
+        }
+
+        if (replaced == 0) {
+            throw new IllegalStateException(
+                    "No Blocks static field referenced " + oldBlock.getRegistryName()
+                            + "; cannot activate the modern liquid implementation");
+        }
+    }
+
+    public static boolean isRegistered() {
+        return registered;
+    }
+}
