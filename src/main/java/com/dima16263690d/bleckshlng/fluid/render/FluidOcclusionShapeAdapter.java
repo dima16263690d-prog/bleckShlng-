@@ -41,11 +41,29 @@ public final class FluidOcclusionShapeAdapter {
     public static FluidOcclusionShape getFaceShape(
             IBlockAccess access, World world, BlockPos pos,
             IBlockState state, EnumFacing face) {
+        return getFaceShape(access, world, pos, state, face, true);
+    }
+
+    /**
+     * Physics counterpart of the renderer shape query. It shares the same
+     * face-rectangle extraction and custom provider contract, but does not
+     * erase glass/ice collision geometry merely because those blocks allow a
+     * visible fluid overlay.
+     */
+    public static FluidOcclusionShape getPhysicsFaceShape(
+            IBlockAccess access, World world, BlockPos pos,
+            IBlockState state, EnumFacing face) {
+        return getFaceShape(access, world, pos, state, face, false);
+    }
+
+    private static FluidOcclusionShape getFaceShape(
+            IBlockAccess access, World world, BlockPos pos,
+            IBlockState state, EnumFacing face, boolean renderOverlay) {
         if (access == null || pos == null || state == null || face == null) {
             return FluidOcclusionShape.EMPTY;
         }
 
-        if (isTransparentFluidOverlayBlock(state)) {
+        if (renderOverlay && isTransparentFluidOverlayBlock(state)) {
             return FluidOcclusionShape.EMPTY;
         }
 
@@ -202,6 +220,72 @@ public final class FluidOcclusionShapeAdapter {
             }
         }
         return true;
+    }
+
+    /**
+     * Tests the merged face slices of two adjacent cells. A face is blocked
+     * only when the union of both opposing shapes covers every 2-D cell,
+     * matching the face-merge model behind Shapes.mergedFaceOccludes().
+     */
+    public static boolean isMergedFaceCovered(FluidOcclusionShape first,
+                                               FluidOcclusionShape second) {
+        if ((first == null || first.isEmpty())
+                && (second == null || second.isEmpty())) {
+            return false;
+        }
+
+        TreeSet<Double> uEdges = new TreeSet<Double>();
+        TreeSet<Double> vEdges = new TreeSet<Double>();
+        uEdges.add(Double.valueOf(0.0D));
+        uEdges.add(Double.valueOf(1.0D));
+        vEdges.add(Double.valueOf(0.0D));
+        vEdges.add(Double.valueOf(1.0D));
+        addShapeEdges(first, uEdges, vEdges);
+        addShapeEdges(second, uEdges, vEdges);
+
+        Double[] us = uEdges.toArray(new Double[uEdges.size()]);
+        Double[] vs = vEdges.toArray(new Double[vEdges.size()]);
+        for (int u = 0; u + 1 < us.length; u++) {
+            double middleU = (us[u].doubleValue() + us[u + 1].doubleValue()) * 0.5D;
+            for (int v = 0; v + 1 < vs.length; v++) {
+                double middleV = (vs[v].doubleValue() + vs[v + 1].doubleValue()) * 0.5D;
+                if (!coversPoint(first, middleU, middleV)
+                        && !coversPoint(second, middleU, middleV)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static void addShapeEdges(FluidOcclusionShape shape,
+                                     TreeSet<Double> uEdges,
+                                     TreeSet<Double> vEdges) {
+        if (shape == null) {
+            return;
+        }
+        for (FluidOcclusionRect rectangle : shape.getRectangles()) {
+            uEdges.add(Double.valueOf(rectangle.getMinU()));
+            uEdges.add(Double.valueOf(rectangle.getMaxU()));
+            vEdges.add(Double.valueOf(rectangle.getMinV()));
+            vEdges.add(Double.valueOf(rectangle.getMaxV()));
+        }
+    }
+
+    private static boolean coversPoint(FluidOcclusionShape shape,
+                                       double u, double v) {
+        if (shape == null || shape.isEmpty()) {
+            return false;
+        }
+        for (FluidOcclusionRect rectangle : shape.getRectangles()) {
+            if (u >= rectangle.getMinU() - EPSILON
+                    && u <= rectangle.getMaxU() + EPSILON
+                    && v >= rectangle.getMinV() - EPSILON
+                    && v <= rectangle.getMaxV() + EPSILON) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Returns true only when the union covers the complete unit face. */
