@@ -55,9 +55,12 @@ public final class WaterlogPlacementHandler {
         boolean replacedWater = replacedState.getMaterial() == Material.WATER;
         if (!replacedWater
                 && replacedState.getBlock() instanceof IFluidContainerAdapter) {
-            Fluid contained = ((IFluidContainerAdapter) replacedState.getBlock())
-                    .getContainedFluidState(world, pos, replacedState).getType();
-            replacedWater = contained != null && contained.isSame(Fluids.WATER);
+            com.dima16263690d.bleckshlng.fluid.core.FluidState contained =
+                    ((IFluidContainerAdapter) replacedState.getBlock())
+                            .getContainedFluidState(world, pos, replacedState);
+            replacedWater = contained != null && !contained.isEmpty()
+                    && contained.getType() != null
+                    && contained.getType().isSame(Fluids.WATER);
         }
 
         ChunkFluidData data = ChunkFluidData.get(world);
