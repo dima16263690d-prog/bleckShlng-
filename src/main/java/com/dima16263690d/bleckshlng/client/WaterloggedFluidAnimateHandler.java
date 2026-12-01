@@ -94,7 +94,8 @@ public final class WaterloggedFluidAnimateHandler {
             // IFluidWaterloggable adapters, matching Level#getFluidState.
             FluidStateBridge fluid = FluidStateMapper.fromWorld(world, pos, host);
             if (fluid == null
-                    || fluid.getKind() != FluidStateBridge.FluidKind.WATER) {
+                    || (fluid.getKind() != FluidStateBridge.FluidKind.WATER
+                    && fluid.getKind() != FluidStateBridge.FluidKind.LAVA)) {
                 continue;
             }
 
@@ -109,8 +110,8 @@ public final class WaterloggedFluidAnimateHandler {
     }
 
     /**
-     * WaterFluid.animateTick from 1.18.2, mapped to the closest 1.12.2
-     * particle and sound registrations.
+     * Delegates both WaterFluid and LavaFluid animateTick implementations
+     * from 1.18.2 to the matching 1.12.2 particle and sound registrations.
      */
     private static void animateWater(World world, BlockPos pos,
                                      FluidStateBridge fluid, Random random) {
