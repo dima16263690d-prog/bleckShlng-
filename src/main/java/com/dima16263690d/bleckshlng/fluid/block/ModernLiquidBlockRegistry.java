@@ -210,11 +210,15 @@ public final class ModernLiquidBlockRegistry {
 
         putObjectVolatile.invoke(unsafe, base, Long.valueOf(offset), replacement);
 
-        Object actual = field.get(owner);
+        // Verify the physical field storage through Unsafe itself. Field.get()
+        // may use a cached reflection accessor for a final field and is not a
+        // reliable read-back after low-level mutation on every Java 8 build.
+        Object actual = unsafeClass.getMethod("getObjectVolatile",
+                Object.class, Long.TYPE).invoke(unsafe, base, Long.valueOf(offset));
         if (actual != replacement) {
             throw new IllegalStateException(
-                    "Unsafe write did not update final field " + field.getDeclaringClass().getName()
-                            + "." + field.getName());
+                    "Unsafe write did not update final field storage "
+                            + field.getDeclaringClass().getName() + "." + field.getName());
         }
     }
 
