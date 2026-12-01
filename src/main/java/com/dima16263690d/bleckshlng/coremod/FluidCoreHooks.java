@@ -67,12 +67,20 @@ public final class FluidCoreHooks {
                 if (oldState != null && oldState.getMaterial() == Material.WATER) {
                     capturedWater = true;
                 } else if (oldState != null) {
-                    FluidStateBridge existingFluid =
-                            com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper
-                                    .fromWorld(world, pos, oldState);
-                    capturedWater = existingFluid != null
-                            && existingFluid.getKind()
-                            == FluidStateBridge.FluidKind.WATER;
+                    boolean oldHostMayContainFluid =
+                            oldState.getMaterial() == Material.AIR
+                            || com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry
+                                    .canWaterlog(oldState.getBlock())
+                            || oldState.getBlock() instanceof
+                                    com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
+                    if (oldHostMayContainFluid) {
+                        FluidStateBridge existingFluid =
+                                com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper
+                                        .fromWorld(world, pos, oldState);
+                        capturedWater = existingFluid != null
+                                && existingFluid.getKind()
+                                == FluidStateBridge.FluidKind.WATER;
+                    }
                 }
 
                 // Changing an adapter from WATERLOGGED=true to false is a
