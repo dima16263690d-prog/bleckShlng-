@@ -35,6 +35,8 @@ public class ChunkFluidData extends WorldSavedData {
     // unload or server restart cannot discard a pending fluid tick.
     private final Map<Long, Long> scheduledTicks =
             new HashMap<Long, Long>();
+    private final Map<Long, Set<Long>> tickChunkIndex =
+            new HashMap<Long, Set<Long>>();
 
     public ChunkFluidData() {
         super(DATA_NAME);
@@ -116,6 +118,7 @@ public class ChunkFluidData extends WorldSavedData {
         waterStates.clear();
         chunkIndex.clear();
         scheduledTicks.clear();
+        tickChunkIndex.clear();
         NBTTagList entries = compound.getTagList("water", 10);
         for (int i = 0; i < entries.tagCount(); i++) {
             NBTTagCompound entry = entries.getCompoundTagAt(i);
@@ -141,6 +144,7 @@ public class ChunkFluidData extends WorldSavedData {
             long packedPos = entry.getLong("pos");
             long dueTime = entry.getLong("due");
             scheduledTicks.put(Long.valueOf(packedPos), Long.valueOf(dueTime));
+            addToTickChunkIndex(packedPos);
         }
     }
 
@@ -209,6 +213,9 @@ public class ChunkFluidData extends WorldSavedData {
             return false;
         }
         scheduledTicks.put(key, Long.valueOf(dueTime));
+        if (old == null) {
+            addToTickChunkIndex(key.longValue());
+        }
         markDirty();
         return true;
     }
@@ -219,6 +226,7 @@ public class ChunkFluidData extends WorldSavedData {
         }
         Long removed = scheduledTicks.remove(Long.valueOf(pos.toLong()));
         if (removed != null) {
+            removeFromTickChunkIndex(pos.toLong());
             markDirty();
             return true;
         }
@@ -235,13 +243,42 @@ public class ChunkFluidData extends WorldSavedData {
 
     public List<ScheduledTick> getScheduledTicksInChunk(int chunkX, int chunkZ) {
         List<ScheduledTick> result = new ArrayList<ScheduledTick>();
-        for (Map.Entry<Long, Long> entry : scheduledTicks.entrySet()) {
-            BlockPos pos = BlockPos.fromLong(entry.getKey().longValue());
-            if ((pos.getX() >> 4) == chunkX && (pos.getZ() >> 4) == chunkZ) {
-                result.add(new ScheduledTick(pos, entry.getValue().longValue()));
+        Set<Long> positions = tickChunkIndex.get(
+                Long.valueOf(chunkKey(chunkX, chunkZ)));
+        if (positions == null) {
+            return result;
+        }
+        for (Long packed : positions) {
+            Long dueTime = scheduledTicks.get(packed);
+            if (dueTime != null) {
+                result.add(new ScheduledTick(
+                        BlockPos.fromLong(packed.longValue()), dueTime.longValue()));
             }
         }
         return result;
+    }
+
+    private void addToTickChunkIndex(long packedPos) {
+        BlockPos pos = BlockPos.fromLong(packedPos);
+        Long key = Long.valueOf(chunkKey(pos.getX() >> 4, pos.getZ() >> 4));
+        Set<Long> positions = tickChunkIndex.get(key);
+        if (positions == null) {
+            positions = new HashSet<Long>();
+            tickChunkIndex.put(key, positions);
+        }
+        positions.add(Long.valueOf(packedPos));
+    }
+
+    private void removeFromTickChunkIndex(long packedPos) {
+        BlockPos pos = BlockPos.fromLong(packedPos);
+        Long key = Long.valueOf(chunkKey(pos.getX() >> 4, pos.getZ() >> 4));
+        Set<Long> positions = tickChunkIndex.get(key);
+        if (positions != null) {
+            positions.remove(Long.valueOf(packedPos));
+            if (positions.isEmpty()) {
+                tickChunkIndex.remove(key);
+            }
+        }
     }
 
     public static final class ScheduledTick {
