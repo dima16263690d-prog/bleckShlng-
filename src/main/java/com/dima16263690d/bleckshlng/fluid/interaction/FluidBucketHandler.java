@@ -503,61 +503,40 @@ public final class FluidBucketHandler {
 
     private static BlockPos findWaterlogSourcePos(World world, BlockPos pos,
                                                   EnumFacing face) {
-        if (isWaterlogSource(world, pos)) {
-            return pos;
-        }
-        if (face != null) {
-            BlockPos other = pos.offset(face);
-            if (world.isBlockLoaded(other) && isWaterlogSource(world, other)) {
-                return other;
-            }
-        }
-        for (EnumFacing d : EnumFacing.VALUES) {
-            BlockPos n = pos.offset(d);
-            if (!world.isBlockLoaded(n)) {
-                continue;
-            }
-            IBlockState st = world.getBlockState(n);
-            if (st.getBlock() instanceof BlockLiquid) {
-                continue;
-            }
-            if (isWaterlogSource(world, n)
-                    && WaterloggedBlockRegistry.canWaterlog(st.getBlock())) {
-                return n;
-            }
-        }
-        return null;
+        // 1.18.2 BucketPickup operates on the block hit by the ray trace.
+        // Do not drain an unrelated waterlogged slab merely because it is
+        // adjacent to the clicked block.
+        return isWaterlogSource(world, pos) ? pos : null;
     }
 
     private static boolean hasWaterlog(World world, BlockPos pos) {
-        if (world.isRemote) {
-            FluidStateBridge fluid = FluidStateMapper.fromWorld(
-                    world, pos, world.getBlockState(pos));
-            return fluid != null && fluid.getKind() == FluidStateBridge.FluidKind.WATER;
+        if (world == null || pos == null || !world.isBlockLoaded(pos)) {
+            return false;
         }
-        ChunkFluidData data = ChunkFluidData.get(world);
-        return data != null && data.getWater(pos) != null;
+        IBlockState state = world.getBlockState(pos);
+        if (state.getBlock() instanceof BlockLiquid
+                || !WaterloggedBlockRegistry.canWaterlog(state.getBlock())) {
+            return false;
+        }
+        FluidStateBridge fluid = FluidStateMapper.fromWorld(world, pos, state);
+        return fluid != null
+                && fluid.getKind() == FluidStateBridge.FluidKind.WATER;
     }
 
     private static boolean isWaterlogSource(World world, BlockPos pos) {
+        if (world == null || pos == null || !world.isBlockLoaded(pos)) {
+            return false;
+        }
         IBlockState state = world.getBlockState(pos);
-        if (state.getBlock() instanceof BlockLiquid) {
+        if (state.getBlock() instanceof BlockLiquid
+                || !WaterloggedBlockRegistry.canWaterlog(state.getBlock())) {
             return false;
         }
-        if (world.isRemote) {
-            FluidStateBridge fluid = FluidStateMapper.fromWorld(world, pos, state);
-            return fluid != null
-                    && fluid.getKind() == FluidStateBridge.FluidKind.WATER
-                    && fluid.isSource();
-        }
-        ChunkFluidData data = ChunkFluidData.get(world);
-        if (data == null) {
-            return false;
-        }
-        FluidStateBridge stored = data.getWater(pos);
-        return stored != null
-                && stored.getKind() == FluidStateBridge.FluidKind.WATER
-                && stored.isSource();
+
+        FluidStateBridge fluid = FluidStateMapper.fromWorld(world, pos, state);
+        return fluid != null
+                && fluid.getKind() == FluidStateBridge.FluidKind.WATER
+                && fluid.isSource();
     }
 
     private static void replaceFilledBucket(EntityPlayer player, EnumHand hand,
