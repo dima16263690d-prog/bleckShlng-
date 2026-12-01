@@ -92,7 +92,8 @@ public final class WaterloggedFluidRenderer {
                 for (Map.Entry<Long, FluidStateBridge> entry : states.entrySet()) {
                     FluidStateBridge fluid = entry.getValue();
                     if (entry.getKey() == null || fluid == null
-                            || fluid.getKind() != FluidStateBridge.FluidKind.WATER) {
+                            || (fluid.getKind() != FluidStateBridge.FluidKind.WATER
+                            && fluid.getKind() != FluidStateBridge.FluidKind.LAVA)) {
                         continue;
                     }
                     BlockPos pos = BlockPos.fromLong(entry.getKey().longValue());
@@ -155,7 +156,9 @@ public final class WaterloggedFluidRenderer {
                                           IBlockState host, BlockPos pos,
                                           FluidStateBridge fluid) {
         if (buffer == null || access == null || host == null || pos == null
-                || fluid == null || fluid.getKind() != FluidStateBridge.FluidKind.WATER) {
+                || fluid == null
+                || (fluid.getKind() != FluidStateBridge.FluidKind.WATER
+                && fluid.getKind() != FluidStateBridge.FluidKind.LAVA)) {
             return false;
         }
         int before = buffer.getVertexCount();
