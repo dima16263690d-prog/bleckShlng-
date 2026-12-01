@@ -158,9 +158,8 @@ public final class WaterloggedFluidHandler {
             return false;
         }
 
-        ChunkFluidData data = ChunkFluidData.get(world);
+        ChunkFluidData data = ChunkFluidData.getIfPresent(world);
         if (data == null || data.getFluid(pos) == null) {
-            FluidTickScheduler.cancel(world, pos);
             return false;
         }
         if (!data.remove(pos)) {
