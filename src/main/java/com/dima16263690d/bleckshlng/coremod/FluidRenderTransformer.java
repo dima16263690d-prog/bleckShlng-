@@ -67,7 +67,8 @@ public final class FluidRenderTransformer implements IClassTransformer {
     private static boolean isRenderBlock(MethodNode method) {
         if (method.desc == null
                 || !(method.name.equals("renderBlock")
-                || method.name.equals("func_175018_a"))) {
+                || method.name.equals("func_175018_a")
+                || method.name.equals("a"))) {
             return false;
         }
         return method.desc.startsWith(
