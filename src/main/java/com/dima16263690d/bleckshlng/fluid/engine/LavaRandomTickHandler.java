@@ -10,12 +10,12 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 /**
- * Lava random-tick fire propagation adapted from 1.18.2 LavaFluid.randomTick().
+ * Legacy helper for metadata-based lava fire propagation.
  *
- * Called from flowing-lava scheduled updates at a rate calibrated to the
- * legacy lava tick period. The static vanilla lava block retains its own
- * native random tick and is not intercepted by this class.
+ * @deprecated Active replacement blocks delegate random ticks to
+ * {@link com.dima16263690d.bleckshlng.fluid.core.LavaFluid}.
  */
+@Deprecated
 public final class LavaRandomTickHandler {
     private LavaRandomTickHandler() { }
 
