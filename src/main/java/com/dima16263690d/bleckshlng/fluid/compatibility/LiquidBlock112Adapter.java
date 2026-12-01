@@ -113,7 +113,28 @@ public final class LiquidBlock112Adapter {
         if (!owns(current)) {
             return true;
         }
-        ModernFluidEngine.tick(world, pos);
+        try {
+            ModernFluidEngine.tick(world, pos);
+        } catch (Throwable error) {
+            if (com.dima16263690d.bleckshlng.BleckShlng.LOGGER != null) {
+                com.dima16263690d.bleckshlng.BleckShlng.LOGGER.error(
+                        "Modern FluidState tick failed at {}; legacy simulation remains disabled",
+                        pos, error);
+            }
+            try {
+                IBlockState retryState = world.getBlockState(pos);
+                if (owns(retryState)) {
+                    world.scheduleUpdate(pos, retryState.getBlock(),
+                            Math.max(1, com.dima16263690d.bleckshlng.fluid.state.FluidProperties
+                                    .tickRate(world, retryState.getMaterial())));
+                }
+            } catch (Throwable retryError) {
+                if (com.dima16263690d.bleckshlng.BleckShlng.LOGGER != null) {
+                    com.dima16263690d.bleckshlng.BleckShlng.LOGGER.error(
+                            "Could not reschedule failed modern fluid tick at {}", pos, retryError);
+                }
+            }
+        }
         return true;
     }
 
@@ -130,7 +151,15 @@ public final class LiquidBlock112Adapter {
 
         FluidStateBridge fluid = getFluidState(state);
         if (fluid != null && fluid.getKind() == FluidStateBridge.FluidKind.LAVA) {
-            ModernFluidEngine.randomTick(world, pos, random);
+            try {
+                ModernFluidEngine.randomTick(world, pos, random);
+            } catch (Throwable error) {
+                if (com.dima16263690d.bleckshlng.BleckShlng.LOGGER != null) {
+                    com.dima16263690d.bleckshlng.BleckShlng.LOGGER.error(
+                            "Modern lava random tick failed at {}; legacy random tick remains disabled",
+                            pos, error);
+                }
+            }
         }
         // WaterFluid.isRandomlyTicking() is false; suppress inherited
         // BlockDynamicLiquid.randomTick -> updateTick behavior in 1.12.2.
