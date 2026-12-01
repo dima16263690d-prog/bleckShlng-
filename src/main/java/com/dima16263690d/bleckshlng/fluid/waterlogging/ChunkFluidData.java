@@ -30,6 +30,10 @@ public class ChunkFluidData extends WorldSavedData {
             new HashMap<Long, FluidStateBridge>();
     private final Map<Long, Set<Long>> chunkIndex =
             new HashMap<Long, Set<Long>>();
+    // Scheduled fluid updates are saved with the world data so a chunk
+    // unload or server restart cannot discard a pending fluid tick.
+    private final Map<Long, Long> scheduledTicks =
+            new HashMap<Long, Long>();
 
     public ChunkFluidData() {
         super(DATA_NAME);
@@ -110,6 +114,7 @@ public class ChunkFluidData extends WorldSavedData {
     public void readFromNBT(NBTTagCompound compound) {
         waterStates.clear();
         chunkIndex.clear();
+        scheduledTicks.clear();
         NBTTagList entries = compound.getTagList("water", 10);
         for (int i = 0; i < entries.tagCount(); i++) {
             NBTTagCompound entry = entries.getCompoundTagAt(i);
@@ -127,6 +132,14 @@ public class ChunkFluidData extends WorldSavedData {
                             amount, falling);
             waterStates.put(Long.valueOf(packedPos), state);
             addToChunkIndex(packedPos);
+        }
+
+        NBTTagList ticks = compound.getTagList("ticks", 10);
+        for (int i = 0; i < ticks.tagCount(); i++) {
+            NBTTagCompound entry = ticks.getCompoundTagAt(i);
+            long packedPos = entry.getLong("pos");
+            long dueTime = entry.getLong("due");
+            scheduledTicks.put(Long.valueOf(packedPos), Long.valueOf(dueTime));
         }
     }
 
@@ -169,6 +182,82 @@ public class ChunkFluidData extends WorldSavedData {
             entries.appendTag(tag);
         }
         compound.setTag("water", entries);
+
+        NBTTagList ticks = new NBTTagList();
+        for (Map.Entry<Long, Long> entry : scheduledTicks.entrySet()) {
+            NBTTagCompound tag = new NBTTagCompound();
+            tag.setLong("pos", entry.getKey().longValue());
+            tag.setLong("due", entry.getValue().longValue());
+            ticks.appendTag(tag);
+        }
+        compound.setTag("ticks", ticks);
         return compound;
+    }
+
+    /**
+     * Stores the earliest due time for a fluid tick at this position.
+     * Returns true when the persisted schedule changed.
+     */
+    public boolean putScheduledTick(BlockPos pos, long dueTime) {
+        if (pos == null) {
+            return false;
+        }
+        Long key = Long.valueOf(pos.toLong());
+        Long old = scheduledTicks.get(key);
+        if (old != null && old.longValue() <= dueTime) {
+            return false;
+        }
+        scheduledTicks.put(key, Long.valueOf(dueTime));
+        markDirty();
+        return true;
+    }
+
+    public boolean removeScheduledTick(BlockPos pos) {
+        if (pos == null) {
+            return false;
+        }
+        Long removed = scheduledTicks.remove(Long.valueOf(pos.toLong()));
+        if (removed != null) {
+            markDirty();
+            return true;
+        }
+        return false;
+    }
+
+    public long getScheduledTickTime(BlockPos pos) {
+        if (pos == null) {
+            return -1L;
+        }
+        Long due = scheduledTicks.get(Long.valueOf(pos.toLong()));
+        return due == null ? -1L : due.longValue();
+    }
+
+    public List<ScheduledTick> getScheduledTicksInChunk(int chunkX, int chunkZ) {
+        List<ScheduledTick> result = new ArrayList<ScheduledTick>();
+        for (Map.Entry<Long, Long> entry : scheduledTicks.entrySet()) {
+            BlockPos pos = BlockPos.fromLong(entry.getKey().longValue());
+            if ((pos.getX() >> 4) == chunkX && (pos.getZ() >> 4) == chunkZ) {
+                result.add(new ScheduledTick(pos, entry.getValue().longValue()));
+            }
+        }
+        return result;
+    }
+
+    public static final class ScheduledTick {
+        private final BlockPos pos;
+        private final long dueTime;
+
+        private ScheduledTick(BlockPos pos, long dueTime) {
+            this.pos = pos;
+            this.dueTime = dueTime;
+        }
+
+        public BlockPos getPos() {
+            return pos;
+        }
+
+        public long getDueTime() {
+            return dueTime;
+        }
     }
 }
