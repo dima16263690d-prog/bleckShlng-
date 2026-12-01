@@ -9,6 +9,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.potion.PotionUtils;
 import net.minecraft.init.PotionTypes;
 import net.minecraft.util.EnumFacing;
+import net.minecraft.util.EnumParticleTypes;
 import net.minecraft.util.EnumHand;
 import net.minecraft.util.SoundCategory;
 import net.minecraft.util.math.BlockPos;
@@ -223,12 +224,33 @@ public final class FluidBucketHandler {
                                          EntityPlayer player, EnumHand hand,
                                          ItemStack held,
                                          PlayerInteractEvent.RightClickBlock event) {
-        if (!WaterloggedBlockRegistry.canWaterlog(state.getBlock())) {
+        if (state == null || !WaterloggedBlockRegistry.canWaterlog(state.getBlock())) {
             return false;
         }
         if (hasWaterlog(world, pos)) {
             return false;
         }
+
+        // Match ItemBucket.tryPlaceContainedLiquid in Forge 1.12.2:
+        // water vaporizes in ultra-warm dimensions instead of being stored
+        // inside a waterloggable host.
+        if (world.provider.doesWaterVaporize()) {
+            world.playSound(player, pos, SoundEvents.BLOCK_FIRE_EXTINGUISH,
+                    SoundCategory.BLOCKS, 0.5F,
+                    2.6F + (world.rand.nextFloat() - world.rand.nextFloat()) * 0.8F);
+            for (int i = 0; i < 8; i++) {
+                world.spawnParticle(EnumParticleTypes.SMOKE_LARGE,
+                        pos.getX() + world.rand.nextDouble(),
+                        pos.getY() + world.rand.nextDouble(),
+                        pos.getZ() + world.rand.nextDouble(),
+                        0.0D, 0.0D, 0.0D);
+            }
+            replaceFilledBucket(player, hand, held, new ItemStack(Items.BUCKET));
+            event.setCanceled(true);
+            event.setCancellationResult(net.minecraft.util.EnumActionResult.SUCCESS);
+            return true;
+        }
+
         if (!WaterloggedFluidHandler.tryWaterlog(world, pos, state, 0)) {
             return false;
         }
