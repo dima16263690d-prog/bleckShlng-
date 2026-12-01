@@ -9,6 +9,7 @@ import com.dima16263690d.bleckshlng.fluid.core.FluidPos;
 import com.dima16263690d.bleckshlng.fluid.core.FluidSound;
 import com.dima16263690d.bleckshlng.fluid.core.FluidState;
 import com.dima16263690d.bleckshlng.fluid.core.FluidWorld;
+import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
 import com.dima16263690d.bleckshlng.fluid.core.Fluids;
 import com.dima16263690d.bleckshlng.fluid.geometry.BlockGeometryAdapter;
 import com.dima16263690d.bleckshlng.fluid.geometry.FluidShapeCalculator;
@@ -140,6 +141,13 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
             return false;
         }
 
+        // 1.18.2 FlowingFluid#canHoldFluid first delegates to
+        // LiquidBlockContainer. The Forge adapter exposes the same contract.
+        if (state.getBlock() instanceof IFluidContainerAdapter) {
+            return ((IFluidContainerAdapter) state.getBlock())
+                    .canPlaceFluid(world, blockPos, state, fluid);
+        }
+
         Material material = toMaterial(fluid);
         if (state.getBlock() instanceof BlockLiquid) {
             return true;
@@ -165,26 +173,17 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
             return false;
         }
 
-        // A dry waterloggable host is not a replaceable block in 1.12.2,
-        // but the modern fluid API may store water inside it without replacing
-        // the host state. canHoldFluid() separately rejects already-filled hosts.
-        if (incoming.isSame(Fluids.WATER)
-                && state.getMaterial() != Material.WATER
-                && WaterloggedBlockRegistry.canWaterlog(state.getBlock())) {
-            return true;
-        }
-
         FluidState existing = getFluidState(target);
         if (!existing.isEmpty()) {
             return existing.getType().canBeReplacedWith(
                     existing, this, target, incoming, direction);
         }
 
-        return state.getMaterial() == Material.AIR
-                || state.getBlock().isReplaceable(world, blockPos)
-                || (incoming.isSame(Fluids.LAVA)
-                && state.getMaterial() == Material.WATER
-                && direction == FluidDirection.DOWN);
+        // FlowingFluid#canSpreadTo delegates replaceability to FluidState and
+        // canHoldFluid. Empty fluid states accept any destination that the
+        // container contract can hold, including non-motion-blocking blocks
+        // that are not marked replaceable by the legacy Block API.
+        return canHoldFluid(target, incoming);
     }
 
     @Override
@@ -260,6 +259,20 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
         IBlockState host = world.getBlockState(blockPos);
         Material incomingMaterial = toMaterial(incoming.getType());
 
+        // LiquidBlockContainer#placeLiquid equivalent. Third-party adapters
+        // may store fluids in their own block state or block entity without
+        // being replaced by the native water/lava blocks.
+        if (host.getBlock() instanceof IFluidContainerAdapter) {
+            IFluidContainerAdapter container =
+                    (IFluidContainerAdapter) host.getBlock();
+            if (container.canPlaceFluid(world, blockPos, host, incoming.getType())
+                    && container.placeFluid(world, blockPos, host, incoming)) {
+                scheduleFluidTick(target, incoming.getType(),
+                        incoming.getType().getTickDelay(this));
+                return;
+            }
+        }
+
         if (incomingMaterial == Material.WATER
                 && host.getMaterial() == Material.LAVA
                 && host.getBlock() instanceof BlockLiquid) {
@@ -292,10 +305,14 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
                 && host.getMaterial() != Material.WATER
                 && host.getMaterial() != Material.LAVA) {
             if (incomingMaterial == Material.LAVA) {
-                // LavaFluid#beforeDestroyingBlock emits the vanilla fizz event.
+                // LavaFluid#beforeDestroyingBlock emits fizz but does not
+                // drop the replaced block in 1.18.2.
                 world.playEvent(1501, blockPos, 0);
             } else {
-                host.getBlock().dropBlockAsItem(world, blockPos, host, 0);
+                // WaterFluid#beforeDestroyingBlock delegates to dropResources,
+                // including a block entity's inventory. destroyBlock is the
+                // 1.12.2 world-level equivalent; dropBlockAsItem alone omits it.
+                world.destroyBlock(blockPos, true);
             }
         }
 
