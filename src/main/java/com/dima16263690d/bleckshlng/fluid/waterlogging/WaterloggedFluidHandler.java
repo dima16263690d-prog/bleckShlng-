@@ -178,6 +178,25 @@ public final class WaterloggedFluidHandler {
             com.dima16263690d.bleckshlng.fluid.core.FluidState contained =
                     container.getContainedFluidState(world, pos, state);
             if (contained != null && !contained.isEmpty()) {
+                // Older saves can contain a WATERLOGGED property without the
+                // synchronized sidecar entry. Recreate it for chunk rendering
+                // and clients while keeping the container's actual FluidState
+                // as the simulation source of truth.
+                if (state.getBlock() instanceof IFluidWaterloggable
+                        && contained.getType().isSame(
+                                com.dima16263690d.bleckshlng.fluid.core.Fluids.WATER)) {
+                    ChunkFluidData data = ChunkFluidData.get(world);
+                    if (data != null && data.getWater(pos) == null) {
+                        FluidStateBridge stored = contained.isSource()
+                                ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
+                                : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
+                                        contained.getAmount(), contained.isFalling());
+                        if (data.putWater(pos, stored)) {
+                            FluidNetwork.syncState(world, pos, stored);
+                            FluidShapeCalculator.invalidate(world, pos);
+                        }
+                    }
+                }
                 ModernFluidEngine.tick(world, pos);
             } else {
                 ChunkFluidData data = ChunkFluidData.get(world);
