@@ -40,8 +40,4 @@ public final class FluidRenderHooks {
         }
     }
 
-    public static void afterRenderBlock(IBlockState state, BlockPos pos,
-                                        IBlockAccess access, BufferBuilder buffer) {
-        // Waterlogged host fluids are emitted by RenderChunkWaterloggedMixin.
-    }
 }
