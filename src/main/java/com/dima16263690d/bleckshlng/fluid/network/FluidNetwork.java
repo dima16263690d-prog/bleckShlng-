@@ -8,6 +8,8 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import net.minecraft.block.state.IBlockState;
 
 import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
+import com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry;
+import com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper;
 import com.dima16263690d.bleckshlng.fluid.core.FluidState;
 import net.minecraftforge.fml.common.network.NetworkRegistry;
 import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;
@@ -90,8 +92,18 @@ public final class FluidNetwork {
         for (BlockPos pos : data.getPositionsInChunk(chunk.x, chunk.z)) {
             FluidStateBridge state = data.getFluid(pos);
             if (state != null) {
-                channel.sendTo(new FluidStateSyncMessage(
-                        world.provider.getDimension(), pos.toLong(), state, false), player);
+                IBlockState host = chunk.getBlockState(pos);
+                if (!(host.getBlock() instanceof IFluidContainerAdapter)
+                        && WaterloggedBlockRegistry.canWaterlog(host.getBlock())) {
+                    // Normalize older saves before sending: vanilla-style
+                    // WATERLOGGED states are sources in 1.18.2.
+                    state = FluidStateMapper.normalizeLegacyWaterloggedFluid(
+                            host, state);
+                }
+                if (state != null) {
+                    channel.sendTo(new FluidStateSyncMessage(
+                            world.provider.getDimension(), pos.toLong(), state, false), player);
+                }
             }
         }
 
