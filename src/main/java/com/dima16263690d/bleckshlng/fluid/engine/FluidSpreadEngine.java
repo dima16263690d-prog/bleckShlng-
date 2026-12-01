@@ -32,6 +32,13 @@ import com.dima16263690d.bleckshlng.fluid.waterlogging.WaterloggedFluidHandler;
  * Update Aquatic rules govern source conversion, waterlogging capacity,
  * collision-shape pass-through and reactions with waterlogged sources.
  */
+/**
+ * Legacy metadata-based liquid simulation retained for old integrations.
+ *
+ * @deprecated Native vanilla-name liquid blocks now delegate to
+ * {@link com.dima16263690d.bleckshlng.fluid.core.ModernFluidEngine}.
+ */
+@Deprecated
 public final class FluidSpreadEngine {
     private static final int NO_FLOW = -1;
 
