@@ -25,6 +25,12 @@ public interface IFluidWaterloggable extends IFluidContainerAdapter {
      * Lava is deliberately rejected by this water-specific interface.
      */
     @Override
+    default FluidState getContainedFluidState(World world, BlockPos pos,
+                                              IBlockState state) {
+        return isWaterlogged(state) ? Fluids.waterSource() : FluidState.EMPTY;
+    }
+
+    @Override
     default boolean canPlaceFluid(World world, BlockPos pos,
                                   IBlockState state, Fluid fluid) {
         return world != null && pos != null && state != null
@@ -37,5 +43,10 @@ public interface IFluidWaterloggable extends IFluidContainerAdapter {
     default boolean placeFluid(World world, BlockPos pos,
                                IBlockState state, FluidState fluidState) {
         return WaterloggedFluidHandler.placeFluid(this, world, pos, state, fluidState);
+    }
+
+    @Override
+    default boolean drainFluid(World world, BlockPos pos, IBlockState state) {
+        return WaterloggedFluidHandler.pickupWater(world, pos, state);
     }
 }
