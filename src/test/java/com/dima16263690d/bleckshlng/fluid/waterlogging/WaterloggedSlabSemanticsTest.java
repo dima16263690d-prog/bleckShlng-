@@ -3,9 +3,11 @@ package com.dima16263690d.bleckshlng.fluid.waterlogging;
 import net.minecraft.block.BlockSlab;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
+import net.minecraft.init.Bootstrap;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 
+import org.junit.BeforeClass;
 import org.junit.Test;
 
 import com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry;
@@ -25,6 +27,13 @@ import static org.junit.Assert.assertTrue;
  */
 public class WaterloggedSlabSemanticsTest {
     private static final BlockPos ORIGIN = BlockPos.ORIGIN;
+
+    @BeforeClass
+    public static void bootstrapMinecraftRegistries() {
+        if (!Bootstrap.isRegistered()) {
+            Bootstrap.register();
+        }
+    }
 
     @Test
     public void bottomSlabUsesTheLowerHalfShapeAndCanBeWaterlogged() {
