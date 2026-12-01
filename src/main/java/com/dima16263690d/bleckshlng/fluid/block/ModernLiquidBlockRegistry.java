@@ -2,6 +2,7 @@ package com.dima16263690d.bleckshlng.fluid.block;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Method;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockDynamicLiquid;
@@ -96,9 +97,12 @@ public final class ModernLiquidBlockRegistry {
                     continue;
                 }
 
-                // Blocks.WATER/LAVA fields are static-final object references.
-                // On the required Java 8 runtime they can be updated reflectively.
-                field.set(null, replacement);
+                // These are initialized static-final references. Field.set()
+                // throws IllegalAccessException on Java 8 once Blocks.<clinit>
+                // has completed, even after setAccessible(true). Use the
+                // Java 8 Unsafe field offset so the registry and vanilla API
+                // references point at exactly the same replacement instance.
+                writeFinalObjectField(field, null, replacement);
                 replaced++;
             }
         } catch (Throwable error) {
@@ -154,7 +158,10 @@ public final class ModernLiquidBlockRegistry {
                 if (current instanceof Block
                         && (((Block) current).getDefaultState().getMaterial()
                         == replacement.getDefaultState().getMaterial())) {
-                    field.set(item, replacement);
+                    // ItemBucket.containedBlock is also final. Update the
+                    // cached reference before the bucket is used for the
+                    // first time, just like the Blocks static references.
+                    writeFinalObjectField(field, item, replacement);
                     replaced++;
                 }
             }
@@ -167,6 +174,47 @@ public final class ModernLiquidBlockRegistry {
             throw new IllegalStateException(
                     "Expected one contained liquid block field in " + item
                             + " but replaced " + replaced);
+        }
+    }
+
+    /**
+     * Writes a final object reference using the Java 8 Unsafe offsets.
+     *
+     * Reflection's Field.set() cannot mutate initialized static-final fields
+     * on the Java 8 runtime used by Forge 1.12.2. The same primitive is used
+     * for ItemBucket's final instance reference to avoid two different
+     * mutation rules during registry bootstrap.
+     */
+    private static void writeFinalObjectField(Field field, Object owner,
+                                              Object replacement) throws Exception {
+        Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
+        Field singleton = unsafeClass.getDeclaredField("theUnsafe");
+        singleton.setAccessible(true);
+        Object unsafe = singleton.get(null);
+
+        Method putObjectVolatile = unsafeClass.getMethod(
+                "putObjectVolatile", Object.class, Long.TYPE, Object.class);
+
+        Object base;
+        long offset;
+        if (Modifier.isStatic(field.getModifiers())) {
+            base = unsafeClass.getMethod("staticFieldBase", Field.class)
+                    .invoke(unsafe, field);
+            offset = ((Long) unsafeClass.getMethod("staticFieldOffset", Field.class)
+                    .invoke(unsafe, field)).longValue();
+        } else {
+            base = owner;
+            offset = ((Long) unsafeClass.getMethod("objectFieldOffset", Field.class)
+                    .invoke(unsafe, field)).longValue();
+        }
+
+        putObjectVolatile.invoke(unsafe, base, Long.valueOf(offset), replacement);
+
+        Object actual = field.get(owner);
+        if (actual != replacement) {
+            throw new IllegalStateException(
+                    "Unsafe write did not update final field " + field.getDeclaringClass().getName()
+                            + "." + field.getName());
         }
     }
 
