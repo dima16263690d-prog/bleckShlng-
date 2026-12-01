@@ -8,6 +8,8 @@ import net.minecraft.world.World;
 
 import com.dima16263690d.bleckshlng.fluid.waterlogging.ChunkFluidData;
 import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
+import com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable;
+import com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry;
 import com.dima16263690d.bleckshlng.fluid.compatibility.IModernLiquidBlock;
 import com.dima16263690d.bleckshlng.fluid.core.FluidState;
 import com.dima16263690d.bleckshlng.fluid.core.Fluids;
@@ -72,21 +74,36 @@ public final class FluidStateMapper {
             return null;
         }
 
-        // The sidecar is authoritative when present: it preserves source,
-        // amount and falling state. The WATERLOGGED property is only a legacy
-        // presence bit and must not overwrite a flowing FluidState.
-        if (world.isRemote) {
-            FluidStateBridge cached = ClientFluidStateCache.get(
-                    world.provider.getDimension(), pos.toLong());
-            if (cached != null) {
-                return cached;
+        // SimpleWaterloggedBlock uses a boolean WATERLOGGED property and
+        // exposes it as a full water source in 1.18.2. Its adapter state is
+        // therefore more authoritative than any older sidecar value.
+        if (state.getBlock() instanceof IFluidWaterloggable) {
+            IFluidWaterloggable adapter = (IFluidWaterloggable) state.getBlock();
+            FluidStateBridge contained = toBridge(
+                    adapter.getContainedFluidState(world, pos, state));
+            if (contained != null) {
+                return contained;
             }
+        }
+
+        FluidStateBridge stored = null;
+        if (world.isRemote) {
+            stored = ClientFluidStateCache.get(
+                    world.provider.getDimension(), pos.toLong());
         } else {
             ChunkFluidData data = ChunkFluidData.get(world);
-            FluidStateBridge stored = data == null ? null : data.getFluid(pos);
-            if (stored != null) {
-                return stored;
+            stored = data == null ? null : data.getFluid(pos);
+        }
+
+        if (stored != null) {
+            if (!(state.getBlock() instanceof IFluidContainerAdapter)
+                    && WaterloggedBlockRegistry.canWaterlog(state.getBlock())) {
+                // Vanilla 1.13+ waterloggable blocks (including single slabs)
+                // do not retain flowing levels: their FluidState is always
+                // the water source. Normalize older sidecar saves as well.
+                return normalizeLegacyWaterloggedFluid(state, stored);
             }
+            return stored;
         }
 
         if (state.getBlock() instanceof IFluidContainerAdapter) {
@@ -114,6 +131,23 @@ public final class FluidStateMapper {
                             state.getAmount(), state.isFalling());
         }
         return null;
+    }
+
+
+    /**
+     * Maps legacy vanilla waterlogging to the 1.18.2 SimpleWaterloggedBlock
+     * contract: a single waterloggable block holds a source, never a flowing
+     * amount. Returns null for blocks/states that cannot be waterlogged.
+     */
+    public static FluidStateBridge normalizeLegacyWaterloggedFluid(
+            IBlockState host, FluidStateBridge stored) {
+        if (host == null || stored == null
+                || host.getBlock() instanceof IFluidContainerAdapter
+                || !WaterloggedBlockRegistry.canWaterlog(host.getBlock())
+                || stored.getKind() != FluidStateBridge.FluidKind.WATER) {
+            return null;
+        }
+        return FluidStateBridge.source(FluidStateBridge.FluidKind.WATER);
     }
 
     public static boolean isSameFluid(FluidStateBridge first, FluidStateBridge second) {
