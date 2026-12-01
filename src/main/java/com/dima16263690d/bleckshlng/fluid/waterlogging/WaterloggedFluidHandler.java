@@ -8,6 +8,8 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 import com.dima16263690d.bleckshlng.fluid.core.ModernFluidEngine;
+import com.dima16263690d.bleckshlng.fluid.core.Fluids;
+import com.dima16263690d.bleckshlng.fluid.compatibility.Minecraft112FluidWorldAdapter;
 import com.dima16263690d.bleckshlng.fluid.geometry.FluidShapeCalculator;
 import com.dima16263690d.bleckshlng.fluid.geometry.WaterloggedBlockRegistry;
 import com.dima16263690d.bleckshlng.fluid.network.FluidNetwork;
@@ -33,44 +35,16 @@ public final class WaterloggedFluidHandler {
 
         if (blockState.getBlock() instanceof IFluidWaterloggable) {
             IFluidWaterloggable adapter = (IFluidWaterloggable) blockState.getBlock();
-            if (adapter.isWaterlogged(blockState)) {
-                return false;
+            if (!adapter.isWaterlogged(blockState)) {
+                IBlockState changed = adapter.withWaterlogged(blockState, true);
+                if (changed == null || changed.equals(blockState)
+                        || !world.setBlockState(pos, changed, 3)) {
+                    return false;
+                }
             }
-            IBlockState changed = adapter.withWaterlogged(blockState, true);
-            if (changed == null || changed == blockState
-                    || !world.setBlockState(pos, changed, 3)) {
-                return false;
-            }
-
-            FluidStateBridge stored = FluidStateBridge.source(FluidStateBridge.FluidKind.WATER);
-            FluidShapeCalculator.invalidate(world, pos);
-            ChunkFluidData data = ChunkFluidData.get(world);
-            if (data != null) {
-                data.putWater(pos, stored);
-            }
-            FluidNetwork.syncState(world, pos, stored);
-            // Placement only records the source and schedules its first
-            // fluid tick. Immediate spreading here duplicated the scheduled
-            // update and caused waterlogged blocks to fan out too early.
-            FluidTickScheduler.schedule(world, pos, 5);
-            return true;
         }
 
-        ChunkFluidData data = ChunkFluidData.get(world);
-        if (data == null || data.getWater(pos) != null) {
-            return false;
-        }
-
-        FluidStateBridge stored = FluidStateBridge.source(FluidStateBridge.FluidKind.WATER);
-        if (!data.putWater(pos, stored)) {
-            return false;
-        }
-
-        FluidShapeCalculator.invalidate(world, pos);
-        FluidNetwork.syncState(world, pos, stored);
-        FluidTickScheduler.schedule(world, pos, 1);
-        world.notifyNeighborsOfStateChange(pos, blockState.getBlock(), false);
-        return true;
+        return storeWaterSource(world, pos, blockState.getBlock(), true);
     }
 
     /**
@@ -107,8 +81,7 @@ public final class WaterloggedFluidHandler {
         FluidNetwork.syncState(world, pos, stored);
         FluidShapeCalculator.invalidate(world, pos);
         world.notifyNeighborsOfStateChange(pos, host.getBlock(), false);
-        FluidTickScheduler.schedule(world, pos, 5);
-        return true;
+        return storeWaterSource(world, pos, host.getBlock(), true);
     }
 
     /**
@@ -137,18 +110,9 @@ public final class WaterloggedFluidHandler {
             return false;
         }
 
-        FluidStateBridge stored = incoming.isSource()
-                ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
-                : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
-                        incoming.getAmount(), incoming.isFalling());
-        data.putWater(pos, stored);
-        FluidNetwork.syncState(world, pos, stored);
-        FluidShapeCalculator.invalidate(world, pos);
-        world.notifyNeighborsOfStateChange(pos, host.getBlock(), false);
-        FluidTickScheduler.schedule(world, pos,
-                incoming.getType().getTickDelay(
-                        new com.dima16263690d.bleckshlng.fluid.compatibility.Minecraft112FluidWorldAdapter(world)));
-        return true;
+        // WATERLOGGED has source semantics in 1.18.2, even when the
+        // incoming fluid state was a flowing stream.
+        return storeWaterSource(world, pos, host.getBlock(), true);
     }
 
     /**
@@ -188,10 +152,72 @@ public final class WaterloggedFluidHandler {
             return false;
         }
 
+        FluidTickScheduler.cancel(world, pos);
         FluidShapeCalculator.invalidate(world, pos);
         FluidNetwork.removeState(world, pos);
         world.notifyNeighborsOfStateChange(pos, state.getBlock(), false);
         return true;
+    }
+
+    /**
+     * Discards hosted fluid when the block at this position is replaced by a
+     * block that cannot contain it, matching a 1.18.2 BlockState replacement.
+     */
+    public static boolean discardStoredFluid(World world, BlockPos pos) {
+        if (world == null || world.isRemote || pos == null
+                || !world.isBlockLoaded(pos)) {
+            return false;
+        }
+
+        ChunkFluidData data = ChunkFluidData.get(world);
+        if (data == null || data.getFluid(pos) == null) {
+            FluidTickScheduler.cancel(world, pos);
+            return false;
+        }
+        if (!data.remove(pos)) {
+            return false;
+        }
+
+        FluidTickScheduler.cancel(world, pos);
+        FluidNetwork.removeState(world, pos);
+        FluidShapeCalculator.invalidate(world, pos);
+        world.notifyNeighborsOfStateChange(pos,
+                world.getBlockState(pos).getBlock(), false);
+        return true;
+    }
+
+    private static boolean storeWaterSource(World world, BlockPos pos,
+                                             net.minecraft.block.Block host,
+                                             boolean notifyNeighbors) {
+        ChunkFluidData data = ChunkFluidData.get(world);
+        if (data == null) {
+            return false;
+        }
+
+        FluidStateBridge existing = data.getFluid(pos);
+        if (existing != null
+                && existing.getKind() != FluidStateBridge.FluidKind.WATER) {
+            return false;
+        }
+
+        FluidStateBridge source = FluidStateBridge.source(
+                FluidStateBridge.FluidKind.WATER);
+        if (!source.equals(existing)) {
+            data.putWater(pos, source);
+            FluidNetwork.syncState(world, pos, source);
+            FluidShapeCalculator.invalidate(world, pos);
+            if (notifyNeighbors) {
+                world.notifyNeighborsOfStateChange(pos, host, false);
+            }
+        }
+
+        FluidTickScheduler.schedule(world, pos, waterTickDelay(world));
+        return true;
+    }
+
+    private static int waterTickDelay(World world) {
+        return Math.max(1, Fluids.WATER.getTickDelay(
+                new Minecraft112FluidWorldAdapter(world)));
     }
 
     public static void tick(World world, BlockPos pos) {
@@ -216,18 +242,14 @@ public final class WaterloggedFluidHandler {
                 // and clients while keeping the container's actual FluidState
                 // as the simulation source of truth.
                 if (state.getBlock() instanceof IFluidWaterloggable
-                        && contained.getType().isSame(
-                                com.dima16263690d.bleckshlng.fluid.core.Fluids.WATER)) {
+                        && contained.getType().isSame(Fluids.WATER)) {
                     ChunkFluidData data = ChunkFluidData.get(world);
-                    if (data != null && data.getFluid(pos) == null) {
-                        FluidStateBridge stored = contained.isSource()
-                                ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
-                                : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
-                                        contained.getAmount(), contained.isFalling());
-                        if (data.putWater(pos, stored)) {
-                            FluidNetwork.syncState(world, pos, stored);
-                            FluidShapeCalculator.invalidate(world, pos);
-                        }
+                    FluidStateBridge source = FluidStateBridge.source(
+                            FluidStateBridge.FluidKind.WATER);
+                    if (data != null && !source.equals(data.getFluid(pos))) {
+                        data.putWater(pos, source);
+                        FluidNetwork.syncState(world, pos, source);
+                        FluidShapeCalculator.invalidate(world, pos);
                     }
                 }
                 ModernFluidEngine.tick(world, pos);
