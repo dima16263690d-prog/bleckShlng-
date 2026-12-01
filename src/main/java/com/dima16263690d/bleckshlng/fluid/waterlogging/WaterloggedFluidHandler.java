@@ -27,7 +27,6 @@ public final class WaterloggedFluidHandler {
                                       IBlockState blockState, int legacyLevel) {
         if (world == null || world.isRemote || pos == null || blockState == null
                 || !world.isBlockLoaded(pos)
-                || world.provider.doesWaterVaporize()
                 || blockState.getMaterial() == Material.WATER
                 || !WaterloggedBlockRegistry.canWaterlog(blockState.getBlock())) {
             return false;
@@ -57,7 +56,6 @@ public final class WaterloggedFluidHandler {
         if (adapter == null || world == null || world.isRemote || pos == null
                 || host == null || incoming == null || incoming.isEmpty()
                 || !world.isBlockLoaded(pos)
-                || world.provider.doesWaterVaporize()
                 || !incoming.getType().isSame(
                         com.dima16263690d.bleckshlng.fluid.core.Fluids.WATER)
                 || adapter.isWaterlogged(host)) {
@@ -84,7 +82,6 @@ public final class WaterloggedFluidHandler {
         if (adapter == null || world == null || world.isRemote || pos == null
                 || host == null || incoming == null || incoming.isEmpty()
                 || !world.isBlockLoaded(pos)
-                || world.provider.doesWaterVaporize()
                 || !incoming.getType().isSame(
                         com.dima16263690d.bleckshlng.fluid.core.Fluids.WATER)) {
             return false;
