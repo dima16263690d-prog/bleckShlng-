@@ -123,6 +123,10 @@ public final class FluidRenderTransformer implements IClassTransformer {
                 "(Lnet/minecraft/block/state/IBlockState;Lnet/minecraft/util/math/BlockPos;"
                         + "Lnet/minecraft/world/IBlockAccess;"
                         + "Lnet/minecraft/client/renderer/BufferBuilder;)Z", false));
+        // A successful modern mesh handles the block. On false (including an
+        // exception caught by the hook), continue into vanilla rendering.
+        head.add(new JumpInsnNode(Opcodes.IFEQ, vanillaRender));
+        head.add(new InsnNode(Opcodes.ICONST_1));
         head.add(new InsnNode(Opcodes.IRETURN));
 
         head.add(vanillaRender);
