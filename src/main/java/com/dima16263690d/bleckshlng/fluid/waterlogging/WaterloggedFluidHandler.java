@@ -69,18 +69,7 @@ public final class WaterloggedFluidHandler {
             return false;
         }
 
-        // IFluidWaterloggable mirrors the vanilla 1.18.2 SimpleWaterloggedBlock
-        // contract: the host's boolean property contains a source, regardless
-        // of the amount of the incoming stream.
-        FluidStateBridge stored = FluidStateBridge.source(
-                FluidStateBridge.FluidKind.WATER);
-        ChunkFluidData data = ChunkFluidData.get(world);
-        if (data != null) {
-            data.putWater(pos, stored);
-        }
-        FluidNetwork.syncState(world, pos, stored);
-        FluidShapeCalculator.invalidate(world, pos);
-        world.notifyNeighborsOfStateChange(pos, host.getBlock(), false);
+        // The boolean property represents a full source in 1.18.2.
         return storeWaterSource(world, pos, host.getBlock(), true);
     }
 
