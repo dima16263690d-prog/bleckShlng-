@@ -2,8 +2,10 @@ package com.dima16263690d.bleckshlng.fluid.block;
 
 import java.util.Random;
 
+import net.minecraft.block.Block;
 import net.minecraft.block.BlockDynamicLiquid;
 import net.minecraft.block.material.Material;
+import net.minecraft.init.Blocks;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.math.BlockPos;
@@ -45,6 +47,21 @@ public final class ModernFlowingLiquidBlock extends BlockDynamicLiquid
 
     @Override
     public void onBlockAdded(World world, BlockPos pos, IBlockState state) {
+        // Vanilla ItemBucket places FLOWING_WATER/FLOWING_LAVA at metadata 0.
+        // In the old engine that state was immediately promoted to the static
+        // source block. Preserve that placement contract explicitly: the
+        // modern FluidState must be a source before the first fluid tick.
+        if (state.getValue(LEVEL).intValue() == 0) {
+            Block sourceBlock = lava ? Blocks.LAVA : Blocks.WATER;
+            IBlockState sourceState = sourceBlock.getDefaultState();
+            if (world.setBlockState(pos, sourceState, 2)
+                    && sourceBlock instanceof IModernLiquidBlock) {
+                ModernLiquidBlockBehavior.onPlaced(
+                        (IModernLiquidBlock) sourceBlock, world, pos, sourceState);
+            }
+            return;
+        }
+
         ModernLiquidBlockBehavior.onPlaced(this, world, pos, state);
     }
 
@@ -93,8 +110,9 @@ public final class ModernFlowingLiquidBlock extends BlockDynamicLiquid
 
     @Override
     public boolean canCollideCheck(IBlockState state, boolean hitIfLiquid) {
-        // The flowing variant is never a bucket source, even at level zero.
-        return false;
+        // A metadata-zero flowing state is the legacy bucket-placement token
+        // and is normalized to the source block from onBlockAdded.
+        return hitIfLiquid && state.getValue(LEVEL).intValue() == 0;
     }
 
     public boolean isLavaBlock() {
