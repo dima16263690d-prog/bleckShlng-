@@ -9,6 +9,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import net.minecraft.world.IBlockAccess;
 
 /** Reads actual collision boxes for fluid pass-through decisions. */
 public final class FluidShapeCalculator {
@@ -26,9 +27,40 @@ public final class FluidShapeCalculator {
         List<AxisAlignedBB> boxes = new ArrayList<AxisAlignedBB>(4);
         AxisAlignedBB mask = new AxisAlignedBB(pos.getX(), pos.getY(), pos.getZ(),
                 pos.getX() + 1.0D, pos.getY() + 1.0D, pos.getZ() + 1.0D);
-        state.getBlock().addCollisionBoxToList(state, world, pos, mask, boxes, (Entity) null, true);
+        // World#getBlockState() returns the live state, but this method's
+        // caller already supplied the state to be measured. Let the block
+        // resolve its actual shape from the current world only when requested.
+        state.getBlock().addCollisionBoxToList(state, world, pos, mask, boxes, (Entity) null, false);
         FluidOcclusionCache.putCollisionBoxes(world, pos, boxes);
         return FluidOcclusionCache.getCollisionBoxes(world, pos);
+    }
+
+    /**
+     * Render-time collision geometry using the exact IBlockAccess snapshot
+     * used by RenderChunk. The World parameter is only the 1.12.2 API bridge
+     * required by addCollisionBoxToList; actual blockstate resolution is done
+     * against access, and snapshot results are never cached against live World.
+     */
+    public static List<AxisAlignedBB> getCollisionBoxes(
+            IBlockAccess access, World world, BlockPos pos, IBlockState state) {
+        if (access == null || world == null || pos == null || state == null
+                || !world.isBlockLoaded(pos)) {
+            return new ArrayList<AxisAlignedBB>(0);
+        }
+        if (access == world) {
+            return getCollisionBoxes(world, pos, state);
+        }
+
+        List<AxisAlignedBB> boxes = new ArrayList<AxisAlignedBB>(4);
+        AxisAlignedBB mask = new AxisAlignedBB(pos.getX(), pos.getY(), pos.getZ(),
+                pos.getX() + 1.0D, pos.getY() + 1.0D, pos.getZ() + 1.0D);
+        IBlockState actualState = state.getBlock().getActualState(state, access, pos);
+        if (actualState == null) {
+            actualState = state;
+        }
+        actualState.getBlock().addCollisionBoxToList(
+                actualState, world, pos, mask, boxes, (Entity) null, true);
+        return boxes;
     }
 
     public static boolean isFaceFullyCovered(World world, BlockPos pos, IBlockState state, EnumFacing face) {
