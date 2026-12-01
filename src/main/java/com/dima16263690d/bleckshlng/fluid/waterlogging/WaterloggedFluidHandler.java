@@ -111,6 +111,46 @@ public final class WaterloggedFluidHandler {
     }
 
     /**
+     * Updates an already-waterlogged host from the modern FlowingFluid tick.
+     * The host property remains true; the sidecar carries amount/falling data
+     * that legacy block metadata cannot represent.
+     */
+    public static boolean updateFluid(IFluidWaterloggable adapter, World world,
+                                      BlockPos pos, IBlockState host,
+                                      com.dima16263690d.bleckshlng.fluid.core.FluidState incoming) {
+        if (adapter == null || world == null || world.isRemote || pos == null
+                || host == null || incoming == null || incoming.isEmpty()
+                || !world.isBlockLoaded(pos)
+                || world.provider.doesWaterVaporize()
+                || !incoming.getType().isSame(
+                        com.dima16263690d.bleckshlng.fluid.core.Fluids.WATER)) {
+            return false;
+        }
+
+        if (!adapter.isWaterlogged(host)) {
+            return placeFluid(adapter, world, pos, host, incoming);
+        }
+
+        ChunkFluidData data = ChunkFluidData.get(world);
+        if (data == null) {
+            return false;
+        }
+
+        FluidStateBridge stored = incoming.isSource()
+                ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
+                : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
+                        incoming.getAmount(), incoming.isFalling());
+        data.putWater(pos, stored);
+        FluidNetwork.syncState(world, pos, stored);
+        FluidShapeCalculator.invalidate(world, pos);
+        world.notifyNeighborsOfStateChange(pos, host.getBlock(), false);
+        FluidTickScheduler.schedule(world, pos,
+                incoming.getType().getTickDelay(
+                        new com.dima16263690d.bleckshlng.fluid.compatibility.Minecraft112FluidWorldAdapter(world)));
+        return true;
+    }
+
+    /**
      * Removes stored water from a waterlogged host while keeping the block.
      * Used by empty bucket pickup and sponge absorption.
      */
