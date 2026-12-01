@@ -58,11 +58,12 @@ public abstract class BlockFluidRendererMixin {
                         access, world.provider.getDimension(), world);
             }
         }
-        // Only cancel vanilla after the custom mesher actually emitted geometry.
-        // A false result means that our visibility/occlusion pass produced no
-        // vertices; vanilla must still get a chance to render the liquid.
-        if (WaterloggedChunkMesher.tessellateFluid(renderAccess, state, pos, buffer)) {
-            callback.setReturnValue(true);
-        }
+        // Always cancel the old renderer for native water/lava. A false mesh
+        // result means that LiquidBlockRenderer's visibility/occlusion rules
+        // intentionally emitted no faces; falling back to BlockFluidRenderer
+        // would reintroduce 1.12.2 face culling and draw those faces anyway.
+        boolean rendered = WaterloggedChunkMesher.tessellateFluid(
+                renderAccess, state, pos, buffer);
+        callback.setReturnValue(Boolean.valueOf(rendered));
     }
 }
