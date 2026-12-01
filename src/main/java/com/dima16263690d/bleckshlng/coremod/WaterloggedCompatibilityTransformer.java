@@ -1,6 +1,7 @@
 package com.dima16263690d.bleckshlng.coremod;
 
 import net.minecraft.launchwrapper.IClassTransformer;
+import net.minecraftforge.fml.common.asm.transformers.deobf.FMLDeobfuscatingRemapper;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -50,7 +51,7 @@ public final class WaterloggedCompatibilityTransformer implements IClassTransfor
 
             if (worldTarget) {
                 for (MethodNode method : classNode.methods) {
-                    if (isSetBlockState(method)
+                    if (isSetBlockState(method, classNode.name)
                             && !containsHook(method, "beginWorldBlockSet")) {
                         injectWorldBlockSetHook(method);
                         changed = true;
@@ -61,7 +62,7 @@ public final class WaterloggedCompatibilityTransformer implements IClassTransfor
 
             if (worldTarget) {
                 for (MethodNode method : classNode.methods) {
-                    if (isGetBlockState(method)
+                    if (isGetBlockState(method, classNode.name)
                             && !containsSnapshotHook(method)) {
                         injectSnapshotGetBlockStateHook(method);
                         changed = true;
@@ -122,32 +123,53 @@ public final class WaterloggedCompatibilityTransformer implements IClassTransfor
         return target.equals(name) || target.equals(transformedName);
     }
 
-    private static boolean isSetBlockState(MethodNode method) {
-        if (!(method.name.equals("setBlockState")
-                || method.name.equals("func_180501_a")
-                || method.name.equals("a"))) {
+    private static boolean isSetBlockState(MethodNode method, String owner) {
+        String mappedName = mappedMethodName(owner, method);
+        String mappedDesc = mappedMethodDesc(method.desc);
+        if (!("setBlockState".equals(mappedName)
+                || "func_180501_a".equals(method.name)
+                || "a".equals(method.name))) {
             return false;
         }
-        Type[] args = Type.getArgumentTypes(method.desc);
-        return Type.BOOLEAN_TYPE.equals(Type.getReturnType(method.desc))
+        Type[] args = Type.getArgumentTypes(mappedDesc);
+        return Type.BOOLEAN_TYPE.equals(Type.getReturnType(mappedDesc))
                 && args.length == 3
                 && "net/minecraft/util/math/BlockPos".equals(args[0].getInternalName())
                 && "net/minecraft/block/state/IBlockState".equals(args[1].getInternalName())
                 && Type.INT_TYPE.equals(args[2]);
     }
 
-    private static boolean isGetBlockState(MethodNode method) {
-        if (!(method.name.equals("getBlockState")
-                || method.name.equals("func_180495_p")
-                || method.name.equals("a"))) {
+    private static boolean isGetBlockState(MethodNode method, String owner) {
+        String mappedName = mappedMethodName(owner, method);
+        String mappedDesc = mappedMethodDesc(method.desc);
+        if (!("getBlockState".equals(mappedName)
+                || "func_180495_p".equals(method.name)
+                || "a".equals(method.name))) {
             return false;
         }
-        Type[] args = Type.getArgumentTypes(method.desc);
-        Type result = Type.getReturnType(method.desc);
+        Type[] args = Type.getArgumentTypes(mappedDesc);
+        Type result = Type.getReturnType(mappedDesc);
         return result.getSort() == Type.OBJECT
                 && args.length == 1
                 && "net/minecraft/util/math/BlockPos".equals(args[0].getInternalName())
                 && "net/minecraft/block/state/IBlockState".equals(result.getInternalName());
+    }
+
+    private static String mappedMethodName(String owner, MethodNode method) {
+        try {
+            return FMLDeobfuscatingRemapper.INSTANCE.mapMethodName(
+                    owner, method.name, method.desc);
+        } catch (Throwable ignored) {
+            return method.name;
+        }
+    }
+
+    private static String mappedMethodDesc(String descriptor) {
+        try {
+            return FMLDeobfuscatingRemapper.INSTANCE.mapMethodDesc(descriptor);
+        } catch (Throwable ignored) {
+            return descriptor;
+        }
     }
 
     private static boolean containsSnapshotHook(MethodNode method) {
