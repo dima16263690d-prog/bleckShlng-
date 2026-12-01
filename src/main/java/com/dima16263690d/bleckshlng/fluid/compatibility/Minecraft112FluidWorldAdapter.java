@@ -257,6 +257,7 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
             IFluidContainerAdapter container =
                     (IFluidContainerAdapter) host.getBlock();
             if (container.drainFluid(world, blockPos, host)) {
+                FluidNetwork.removeState(world, blockPos);
                 FluidShapeCalculator.invalidate(world, blockPos);
                 world.notifyNeighborsOfStateChange(blockPos, host.getBlock(), false);
                 return;
