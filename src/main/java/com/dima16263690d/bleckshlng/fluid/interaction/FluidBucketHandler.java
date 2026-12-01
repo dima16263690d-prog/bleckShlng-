@@ -32,6 +32,9 @@ import com.dima16263690d.bleckshlng.fluid.core.Fluids;
 import com.dima16263690d.bleckshlng.fluid.core.Fluid;
 import com.dima16263690d.bleckshlng.fluid.core.FluidState;
 import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
+import com.dima16263690d.bleckshlng.fluid.compatibility.Minecraft112FluidWorldAdapter;
+import com.dima16263690d.bleckshlng.fluid.core.FluidPos;
+import com.dima16263690d.bleckshlng.fluid.waterlogging.FluidTickScheduler;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper;
 import com.dima16263690d.bleckshlng.fluid.waterlogging.ChunkFluidData;
@@ -415,6 +418,11 @@ public final class FluidBucketHandler {
         if (!container.placeFluid(world, pos, host, placed)) {
             return false;
         }
+        // Bucket placement must enqueue the first modern fluid tick even for
+        // adapters whose own placeFluid implementation only changes blockstate.
+        FluidTickScheduler.schedule(world, pos,
+                Math.max(1, incoming.getTickDelay(
+                        new Minecraft112FluidWorldAdapter(world))));
 
         world.playSound(null, pos,
                 incoming.isSame(Fluids.WATER)
