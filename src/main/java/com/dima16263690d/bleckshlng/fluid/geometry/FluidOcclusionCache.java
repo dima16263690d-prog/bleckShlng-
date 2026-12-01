@@ -11,11 +11,16 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import net.minecraftforge.event.world.ChunkEvent;
+import net.minecraftforge.event.world.WorldEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 
 /**
  * World-scoped geometry cache. Entries are invalidated when fluid logic changes
  * a block and the cache is reset at the start of each independent fluid update.
  */
+@Mod.EventBusSubscriber(modid = "bleckshlng")
 public final class FluidOcclusionCache {
     private static final Map<World, Cache> CACHES = new WeakHashMap<World, Cache>();
 
@@ -37,6 +42,33 @@ public final class FluidOcclusionCache {
         Cache cache = get(world, true);
         synchronized (cache) {
             cache.clear();
+        }
+    }
+
+    @SubscribeEvent
+    public static void onChunkUnload(ChunkEvent.Unload event) {
+        clearWorld(event.getWorld(), false);
+    }
+
+    @SubscribeEvent
+    public static void onWorldUnload(WorldEvent.Unload event) {
+        clearWorld(event.getWorld(), true);
+    }
+
+    private static void clearWorld(World world, boolean remove) {
+        if (world == null) {
+            return;
+        }
+        synchronized (CACHES) {
+            Cache cache = CACHES.get(world);
+            if (cache != null) {
+                synchronized (cache) {
+                    cache.clear();
+                }
+            }
+            if (remove) {
+                CACHES.remove(world);
+            }
         }
     }
 
