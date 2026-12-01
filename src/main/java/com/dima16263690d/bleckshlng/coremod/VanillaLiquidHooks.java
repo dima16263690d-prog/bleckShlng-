@@ -108,6 +108,50 @@ public final class VanillaLiquidHooks {
         }
     }
 
+    /** Scheduled update callback for a static vanilla source block. */
+    public static void onStaticTick(BlockStaticLiquid block, World world,
+                                    BlockPos pos, IBlockState state, Random random) {
+        if (!isCurrent(block, world, pos, state) || world.isRemote) {
+            return;
+        }
+        runModernTick(world, pos);
+    }
+
+    /**
+     * Block.randomTick is the shared 1.12.2 random-tick entry point. In 1.18.2
+     * water fluids do not randomly tick, while both flowing and source lava
+     * delegate random ticks to LavaFluid.randomTick. Other blocks keep the
+     * original Block.randomTick -> updateTick behavior.
+     */
+    public static void onRandomTick(Block block, World world, BlockPos pos,
+                                    IBlockState state, Random random) {
+        if (block == null || world == null || pos == null || state == null
+                || random == null || world.isRemote || !world.isBlockLoaded(pos)
+                || world.getBlockState(pos).getBlock() != block) {
+            return;
+        }
+        if (block == Blocks.WATER || block == Blocks.FLOWING_WATER) {
+            return;
+        }
+        if (block == Blocks.LAVA || block == Blocks.FLOWING_LAVA) {
+            try {
+                ModernFluidEngine.randomTick(world, pos, random);
+            } catch (Throwable error) {
+                LOGGER.error("Modern lava random tick failed at {}", pos, error);
+            }
+            return;
+        }
+        block.updateTick(world, pos, state, random);
+    }
+
+    private static void runModernTick(World world, BlockPos pos) {
+        try {
+            ModernFluidEngine.tick(world, pos);
+        } catch (Throwable error) {
+            LOGGER.error("Modern static liquid tick failed at {}", pos, error);
+        }
+    }
+
     public static void onStaticRandomTick(BlockStaticLiquid block, World world,
                                           BlockPos pos, IBlockState state,
                                           Random random) {

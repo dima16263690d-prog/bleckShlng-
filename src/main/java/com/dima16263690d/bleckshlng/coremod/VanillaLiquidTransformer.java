@@ -21,6 +21,7 @@ import org.objectweb.asm.tree.VarInsnNode;
  * never replaced.
  */
 public final class VanillaLiquidTransformer implements IClassTransformer {
+    private static final String BLOCK_BASE = "net.minecraft.block.Block";
     private static final String BLOCK_LIQUID = "net.minecraft.block.BlockLiquid";
     private static final String BLOCK_DYNAMIC = "net.minecraft.block.BlockDynamicLiquid";
     private static final String BLOCK_STATIC = "net.minecraft.block.BlockStaticLiquid";
@@ -48,10 +49,11 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
         }
 
         String target = transformedName != null ? transformedName : name;
+        boolean base = BLOCK_BASE.equals(target);
         boolean liquid = BLOCK_LIQUID.equals(target);
         boolean dynamic = BLOCK_DYNAMIC.equals(target);
         boolean statik = BLOCK_STATIC.equals(target);
-        if (!liquid && !dynamic && !statik) {
+        if (!base && !liquid && !dynamic && !statik) {
             return basicClass;
         }
 
@@ -68,8 +70,12 @@ public final class VanillaLiquidTransformer implements IClassTransformer {
                     changed += replace(method, "onDynamicTick",
                             "(Lnet/minecraft/block/BlockDynamicLiquid;" + WORLD + POS + STATE + RANDOM + ")V");
                 } else if (statik && TICK_DESC.equals(mappedDesc)) {
-                    changed += replace(method, "onStaticRandomTick",
+                    changed += replace(method, "onStaticTick",
                             "(Lnet/minecraft/block/BlockStaticLiquid;" + WORLD + POS + STATE + RANDOM + ")V");
+                } else if (base && TICK_DESC.equals(mappedDesc)
+                        && "randomTick".equals(mappedName)) {
+                    changed += replace(method, "onRandomTick",
+                            "(Lnet/minecraft/block/Block;" + WORLD + POS + STATE + RANDOM + ")V");
                 } else if ((liquid || dynamic) && PLACED_DESC.equals(mappedDesc)
                         && "onBlockAdded".equals(mappedName)) {
                     changed += replace(method, "onBlockAdded",
