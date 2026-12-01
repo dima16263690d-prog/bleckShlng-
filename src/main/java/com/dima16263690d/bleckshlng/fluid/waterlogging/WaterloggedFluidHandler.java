@@ -1,5 +1,6 @@
 package com.dima16263690d.bleckshlng.fluid.waterlogging;
 
+import net.minecraft.block.BlockLiquid;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
@@ -226,7 +227,7 @@ public final class WaterloggedFluidHandler {
                         && contained.getType().isSame(
                                 com.dima16263690d.bleckshlng.fluid.core.Fluids.WATER)) {
                     ChunkFluidData data = ChunkFluidData.get(world);
-                    if (data != null && data.getWater(pos) == null) {
+                    if (data != null && data.getFluid(pos) == null) {
                         FluidStateBridge stored = contained.isSource()
                                 ? FluidStateBridge.source(FluidStateBridge.FluidKind.WATER)
                                 : FluidStateBridge.flowing(FluidStateBridge.FluidKind.WATER,
@@ -248,18 +249,32 @@ public final class WaterloggedFluidHandler {
         }
 
         ChunkFluidData data = ChunkFluidData.get(world);
-        if (data == null || data.getWater(pos) == null) {
+        if (data == null || data.getFluid(pos) == null) {
             return;
         }
 
         if (!WaterloggedBlockRegistry.canWaterlog(state.getBlock())) {
             boolean releaseIntoWorld = world.isAirBlock(pos)
                     || state.getBlock().isReplaceable(world, pos);
+            FluidStateBridge stored = data.getFluid(pos);
             if (data.remove(pos)) {
                 FluidNetwork.removeState(world, pos);
-                if (releaseIntoWorld) {
-                    world.setBlockState(pos, Blocks.WATER.getDefaultState(), 3);
-                } else {
+                if (releaseIntoWorld && stored != null) {
+                    BlockLiquid legacyBlock;
+                    if (stored.getKind() == FluidStateBridge.FluidKind.WATER) {
+                        legacyBlock = stored.isSource()
+                                ? (BlockLiquid) Blocks.WATER
+                                : (BlockLiquid) Blocks.FLOWING_WATER;
+                    } else {
+                        legacyBlock = stored.isSource()
+                                ? (BlockLiquid) Blocks.LAVA
+                                : (BlockLiquid) Blocks.FLOWING_LAVA;
+                    }
+                    IBlockState released = legacyBlock.getDefaultState()
+                            .withProperty(BlockLiquid.LEVEL,
+                                    Integer.valueOf(stored.toLegacyMetadata()));
+                    world.setBlockState(pos, released, 3);
+                } else if (!releaseIntoWorld) {
                     world.notifyNeighborsOfStateChange(pos, state.getBlock(), false);
                 }
             }
