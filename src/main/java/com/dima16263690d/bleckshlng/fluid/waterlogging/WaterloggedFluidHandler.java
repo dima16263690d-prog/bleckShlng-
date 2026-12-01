@@ -205,6 +205,12 @@ public final class WaterloggedFluidHandler {
         // The same scheduler also handles native static source blocks.
         // Flowing BlockDynamicLiquid ticks are intercepted by FluidCoreHooks.
         if (state.getBlock() instanceof net.minecraft.block.BlockLiquid) {
+            // Native LiquidBlocks carry their own FluidState in metadata.
+            // A stale sidecar must not shadow or duplicate that state.
+            ChunkFluidData data = ChunkFluidData.get(world);
+            if (data != null && data.remove(pos)) {
+                FluidNetwork.removeState(world, pos);
+            }
             com.dima16263690d.bleckshlng.fluid.core.ModernFluidEngine
                     .tick(world, pos);
             return;
