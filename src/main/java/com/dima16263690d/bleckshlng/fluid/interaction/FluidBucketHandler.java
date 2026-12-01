@@ -120,14 +120,10 @@ public final class FluidBucketHandler {
 
         IBlockState host = world.getBlockState(containerPos);
         if (!(host.getBlock() instanceof IFluidContainerAdapter)
-                || !((IFluidContainerAdapter) host.getBlock())
-                .drainFluid(world, containerPos, host)) {
+                || !drainContainerFluid(world, containerPos, host,
+                        (IFluidContainerAdapter) host.getBlock())) {
             return;
         }
-
-        FluidNetwork.removeState(world, containerPos);
-        FluidShapeCalculator.invalidate(world, containerPos);
-        world.notifyNeighborsOfStateChange(containerPos, host.getBlock(), false);
         FluidAPI.playPickupSound(world, containerPos,
                 contained.getType());
         event.setFilledBucket(filled);
@@ -202,15 +198,10 @@ public final class FluidBucketHandler {
                 FluidState contained = FluidAPI.getFluidState(world, containerPos);
                 IBlockState host = world.getBlockState(containerPos);
                 if (!contained.isEmpty() && contained.isSource()
-                        && host.getBlock() instanceof IFluidContainerAdapter
-                        && ((IFluidContainerAdapter) host.getBlock())
-                        .drainFluid(world, containerPos, host)) {
+                        && host.getBlock() instanceof IFluidContainerAdapter) {
                     ItemStack filled = bucketFor(contained.getType());
-                    if (!filled.isEmpty()) {
-                        FluidNetwork.removeState(world, containerPos);
-                        FluidShapeCalculator.invalidate(world, containerPos);
-                        world.notifyNeighborsOfStateChange(
-                                containerPos, host.getBlock(), false);
+                    if (!filled.isEmpty() && drainContainerFluid(world,
+                            containerPos, host, (IFluidContainerAdapter) host.getBlock())) {
                         FluidAPI.playPickupSound(world, containerPos, contained.getType());
                         replaceEmptyBucket(player, hand, held, filled);
                         event.setCanceled(true);
@@ -468,23 +459,29 @@ public final class FluidBucketHandler {
 
     private static BlockPos findContainerFluidPos(World world, BlockPos pos,
                                                    EnumFacing face) {
-        if (isContainerFluidSource(world, pos)) {
-            return pos;
+        // BucketPickup drains only the block selected by the ray trace.
+        return selectDirectContainerPickupTarget(pos,
+                isContainerFluidSource(world, pos));
+    }
+
+    static BlockPos selectDirectContainerPickupTarget(BlockPos clickedPos,
+                                                       boolean isSource) {
+        return clickedPos != null && isSource ? clickedPos : null;
+    }
+
+    private static boolean drainContainerFluid(World world, BlockPos pos,
+                                                IBlockState host,
+                                                IFluidContainerAdapter container) {
+        if (world == null || pos == null || host == null || container == null
+                || world.isRemote || !world.isBlockLoaded(pos)
+                || !container.drainFluid(world, pos, host)) {
+            return false;
         }
-        if (face != null) {
-            BlockPos other = pos.offset(face);
-            if (world.isBlockLoaded(other) && isContainerFluidSource(world, other)) {
-                return other;
-            }
-        }
-        for (EnumFacing direction : EnumFacing.VALUES) {
-            BlockPos neighbor = pos.offset(direction);
-            if (world.isBlockLoaded(neighbor)
-                    && isContainerFluidSource(world, neighbor)) {
-                return neighbor;
-            }
-        }
-        return null;
+        FluidTickScheduler.cancel(world, pos);
+        FluidNetwork.removeState(world, pos);
+        FluidShapeCalculator.invalidate(world, pos);
+        world.notifyNeighborsOfStateChange(pos, host.getBlock(), false);
+        return true;
     }
 
     private static boolean isContainerFluidSource(World world, BlockPos pos) {

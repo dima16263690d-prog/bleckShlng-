@@ -59,6 +59,17 @@ public final class WaterloggedCompatibilityTransformer implements IClassTransfor
                 }
             }
 
+            if (worldTarget) {
+                for (MethodNode method : classNode.methods) {
+                    if (isGetBlockState(method)
+                            && !containsSnapshotHook(method)) {
+                        injectSnapshotGetBlockStateHook(method);
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+
             if (entityTarget) {
                 for (MethodNode method : classNode.methods) {
                     if (isHandleWaterMovement(method)
@@ -123,6 +134,59 @@ public final class WaterloggedCompatibilityTransformer implements IClassTransfor
                 && "net/minecraft/util/math/BlockPos".equals(args[0].getInternalName())
                 && "net/minecraft/block/state/IBlockState".equals(args[1].getInternalName())
                 && Type.INT_TYPE.equals(args[2]);
+    }
+
+    private static boolean isGetBlockState(MethodNode method) {
+        if (!(method.name.equals("getBlockState")
+                || method.name.equals("func_180495_p")
+                || method.name.equals("a"))) {
+            return false;
+        }
+        Type[] args = Type.getArgumentTypes(method.desc);
+        Type result = Type.getReturnType(method.desc);
+        return result.getSort() == Type.OBJECT
+                && args.length == 1
+                && "net/minecraft/util/math/BlockPos".equals(args[0].getInternalName())
+                && "net/minecraft/block/state/IBlockState".equals(result.getInternalName());
+    }
+
+    private static boolean containsSnapshotHook(MethodNode method) {
+        String owner = "com/dima16263690d/bleckshlng/fluid/geometry/FluidShapeCalculator";
+        for (AbstractInsnNode instruction = method.instructions.getFirst();
+             instruction != null; instruction = instruction.getNext()) {
+            if (instruction instanceof MethodInsnNode) {
+                MethodInsnNode call = (MethodInsnNode) instruction;
+                if (owner.equals(call.owner)
+                        && "resolveSnapshotBlockState".equals(call.name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void injectSnapshotGetBlockStateHook(MethodNode method) {
+        int resultLocal = method.maxLocals++;
+        for (AbstractInsnNode instruction = method.instructions.getFirst();
+             instruction != null; ) {
+            AbstractInsnNode next = instruction.getNext();
+            if (instruction.getOpcode() == Opcodes.ARETURN) {
+                InsnList hook = new InsnList();
+                hook.add(new VarInsnNode(Opcodes.ASTORE, resultLocal));
+                hook.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                hook.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                hook.add(new VarInsnNode(Opcodes.ALOAD, resultLocal));
+                hook.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/dima16263690d/bleckshlng/fluid/geometry/FluidShapeCalculator",
+                        "resolveSnapshotBlockState",
+                        "(Lnet/minecraft/world/World;Lnet/minecraft/util/math/BlockPos;"
+                                + "Lnet/minecraft/block/state/IBlockState;)"
+                                + "Lnet/minecraft/block/state/IBlockState;", false));
+                method.instructions.insertBefore(instruction, hook);
+                method.maxStack = Math.max(method.maxStack, 3);
+            }
+            instruction = next;
+        }
     }
 
     private static boolean isHandleWaterMovement(MethodNode method) {

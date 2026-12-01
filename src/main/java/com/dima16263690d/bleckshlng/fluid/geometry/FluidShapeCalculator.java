@@ -1,5 +1,7 @@
 package com.dima16263690d.bleckshlng.fluid.geometry;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
@@ -16,8 +18,78 @@ import com.dima16263690d.bleckshlng.fluid.render.FluidOcclusionShapeAdapter;
 /** Reads actual collision boxes for fluid pass-through decisions. */
 public final class FluidShapeCalculator {
     private static final double EPSILON = 1.0E-5D;
+    private static final ThreadLocal<Deque<CollisionSnapshot>> COLLISION_SNAPSHOTS =
+            new ThreadLocal<Deque<CollisionSnapshot>>() {
+                @Override
+                protected Deque<CollisionSnapshot> initialValue() {
+                    return new ArrayDeque<CollisionSnapshot>();
+                }
+            };
+
+    private static final class CollisionSnapshot {
+        private final World world;
+        private final IBlockAccess access;
+
+        private CollisionSnapshot(World world, IBlockAccess access) {
+            this.world = world;
+            this.access = access;
+        }
+    }
 
     private FluidShapeCalculator() { }
+
+    /** Begins a render-only geometry scope tied to one RenderChunk snapshot. */
+    public static void beginCollisionSnapshot(World world, IBlockAccess access) {
+        if (access == null || access == world) {
+            return;
+        }
+        COLLISION_SNAPSHOTS.get().push(new CollisionSnapshot(world, access));
+    }
+
+    public static void endCollisionSnapshot(World world) {
+        Deque<CollisionSnapshot> snapshots = COLLISION_SNAPSHOTS.get();
+        if (snapshots.isEmpty()) {
+            COLLISION_SNAPSHOTS.remove();
+            return;
+        }
+        if (snapshots.peek().world == world) {
+            snapshots.pop();
+        } else {
+            java.util.Iterator<CollisionSnapshot> iterator = snapshots.iterator();
+            while (iterator.hasNext()) {
+                if (iterator.next().world == world) {
+                    iterator.remove();
+                    break;
+                }
+            }
+        }
+        if (snapshots.isEmpty()) {
+            COLLISION_SNAPSHOTS.remove();
+        }
+    }
+
+    /**
+     * Called by the World#getBlockState hook. During a collision query it
+     * substitutes the corresponding state from the RenderChunk snapshot.
+     */
+    public static IBlockState resolveSnapshotBlockState(World world, BlockPos pos,
+                                                         IBlockState liveState) {
+        if (pos == null) {
+            return liveState;
+        }
+        Deque<CollisionSnapshot> snapshots = COLLISION_SNAPSHOTS.get();
+        if (snapshots.isEmpty()) {
+            COLLISION_SNAPSHOTS.remove();
+            return liveState;
+        }
+        for (CollisionSnapshot snapshot : snapshots) {
+            if (snapshot.world == world) {
+                IBlockState snapshotState = snapshot.access.getBlockState(pos);
+                return snapshotState == null ? liveState : snapshotState;
+            }
+        }
+        return liveState;
+    }
 
     public static List<AxisAlignedBB> getCollisionBoxes(World world, BlockPos pos, IBlockState state) {
         if (world == null || pos == null || state == null || !world.isBlockLoaded(pos)) {
@@ -58,13 +130,18 @@ public final class FluidShapeCalculator {
         List<AxisAlignedBB> boxes = new ArrayList<AxisAlignedBB>(4);
         AxisAlignedBB mask = new AxisAlignedBB(pos.getX(), pos.getY(), pos.getZ(),
                 pos.getX() + 1.0D, pos.getY() + 1.0D, pos.getZ() + 1.0D);
-        IBlockState actualState = state.getBlock().getActualState(state, access, pos);
-        if (actualState == null) {
-            actualState = state;
+        beginCollisionSnapshot(world, access);
+        try {
+            IBlockState actualState = state.getBlock().getActualState(state, access, pos);
+            if (actualState == null) {
+                actualState = state;
+            }
+            actualState.getBlock().addCollisionBoxToList(
+                    actualState, world, pos, mask, boxes, (Entity) null, true);
+            return boxes;
+        } finally {
+            endCollisionSnapshot(world);
         }
-        actualState.getBlock().addCollisionBoxToList(
-                actualState, world, pos, mask, boxes, (Entity) null, true);
-        return boxes;
     }
 
     public static boolean isFaceFullyCovered(World world, BlockPos pos, IBlockState state, EnumFacing face) {

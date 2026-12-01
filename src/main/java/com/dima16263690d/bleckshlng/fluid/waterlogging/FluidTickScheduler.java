@@ -8,12 +8,15 @@ import java.util.PriorityQueue;
 import java.util.WeakHashMap;
 
 import net.minecraft.util.EnumFacing;
+import net.minecraft.block.BlockLiquid;
 
 import com.dima16263690d.bleckshlng.BleckShlng;
 import com.dima16263690d.bleckshlng.fluid.compatibility.IFluidContainerAdapter;
 import com.dima16263690d.bleckshlng.fluid.core.FluidState;
+import com.dima16263690d.bleckshlng.fluid.core.ModernFluidEngine;
 import com.dima16263690d.bleckshlng.fluid.core.Fluids;
 import com.dima16263690d.bleckshlng.fluid.state.FluidStateBridge;
+import com.dima16263690d.bleckshlng.fluid.state.FluidStateMapper;
 import com.dima16263690d.bleckshlng.fluid.network.FluidNetwork;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
@@ -59,7 +62,7 @@ public final class FluidTickScheduler {
             tasks.dueByPosition.remove(Long.valueOf(pos.toLong()));
         }
 
-        ChunkFluidData data = ChunkFluidData.get(world);
+        ChunkFluidData data = ChunkFluidData.getIfPresent(world);
         if (data != null) {
             data.removeScheduledTick(pos);
         }
@@ -178,15 +181,46 @@ public final class FluidTickScheduler {
         // new tasks, so they must not mutate this due-entry iteration.
         for (BlockPos pos : duePositions) {
             try {
-                WaterloggedFluidHandler.tick(event.world, pos);
+                net.minecraft.block.state.IBlockState state =
+                        event.world.getBlockState(pos);
+                if (state.getBlock() instanceof BlockLiquid) {
+                    ModernFluidEngine.tick(event.world, pos);
+                } else {
+                    WaterloggedFluidHandler.tick(event.world, pos);
+                }
             } catch (RuntimeException error) {
-                schedule(event.world, pos, 5);
+                schedule(event.world, pos, getFluidTickDelay(event.world, pos));
                 if (BleckShlng.LOGGER != null) {
                     BleckShlng.LOGGER.error(
                             "Failed to process scheduled fluid at {}", pos, error);
                 }
             }
         }
+    }
+
+    /**
+     * Returns the 1.18.2 delay for the fluid actually stored in this cell.
+     * Waterlogged hosts always expose water sources; generic containers may
+     * contain lava and must use its dimension-specific delay.
+     */
+    public static int getFluidTickDelay(World world, BlockPos pos) {
+        if (world == null || pos == null || !world.isBlockLoaded(pos)) {
+            return 5;
+        }
+        net.minecraft.block.state.IBlockState host = world.getBlockState(pos);
+        FluidStateBridge fluid = FluidStateMapper.fromWorld(world, pos, host);
+        if (fluid == null) {
+            return host.getMaterial() == net.minecraft.block.material.Material.LAVA
+                    && !world.provider.doesWaterVaporize() ? 30 : 5;
+        }
+        return getFluidTickDelay(fluid.getKind(),
+                world.provider.doesWaterVaporize());
+    }
+
+    static int getFluidTickDelay(FluidStateBridge.FluidKind kind,
+                                 boolean ultraWarm) {
+        return kind == FluidStateBridge.FluidKind.LAVA
+                ? (ultraWarm ? 10 : 30) : 5;
     }
 
     @SubscribeEvent
@@ -214,7 +248,7 @@ public final class FluidTickScheduler {
         // due time by scheduling every loaded fluid cell after five ticks.
         for (BlockPos pos : data.getPositionsInChunk(chunkX, chunkZ)) {
             if (data.getScheduledTickTime(pos) < 0L) {
-                schedule(world, pos, 5);
+                schedule(world, pos, getFluidTickDelay(world, pos));
             }
         }
     }
@@ -254,7 +288,7 @@ public final class FluidTickScheduler {
 
         boolean hasSidecar = data != null && data.getFluid(pos) != null;
         if (hasSidecar) {
-            schedule(world, pos, 5);
+            schedule(world, pos, getFluidTickDelay(world, pos));
             return;
         }
 
@@ -265,7 +299,7 @@ public final class FluidTickScheduler {
             FluidState contained = ((IFluidContainerAdapter) state.getBlock())
                     .getContainedFluidState(world, pos, state);
             if (contained != null && !contained.isEmpty()) {
-                schedule(world, pos, 5);
+                schedule(world, pos, getFluidTickDelay(world, pos));
             } else {
                 // A container may have been drained by another mod/API.
                 // Clear any previously replicated state instead of leaving
