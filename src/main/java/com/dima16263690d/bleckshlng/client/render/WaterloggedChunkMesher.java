@@ -554,17 +554,11 @@ public final class WaterloggedChunkMesher {
 
     private static Vec3d getFlowVector(IBlockAccess access, BlockPos pos,
                                        FluidState current) {
-        // Use the same FlowingFluid#getFlow implementation as simulation
-        // and entity acceleration. Chunk rebuilds still receive FluidViewAccess
-        // so waterlogged FluidState remains separate from the host BlockState.
-        World world = access instanceof FluidViewAccess
-                ? ((FluidViewAccess) access).getWorld()
-                : (access instanceof World ? (World) access : null);
-        if (world != null && world.isBlockLoaded(pos)) {
-            FluidVector modern = ModernFluidEngine.getFlow(world, pos);
-            return new Vec3d(modern.getX(), modern.getY(), modern.getZ());
-        }
-
+        // Read every neighbor from the same ChunkCache snapshot as the
+        // surrounding mesh. A live World query here can observe a different
+        // block state while RenderChunk is being rebuilt on a worker thread.
+        // This is the same 1.18.2 FlowingFluid#getFlow calculation, expressed
+        // against the renderer's read-only IBlockAccess.
         double x = 0.0D;
         double z = 0.0D;
         float currentHeight = current.getOwnHeight();
