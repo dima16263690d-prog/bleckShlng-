@@ -17,6 +17,7 @@ public final class FluidCorePlugin implements IFMLLoadingPlugin {
     @Override
     public String[] getASMTransformerClass() {
         return new String[] {
+                "com.dima16263690d.bleckshlng.coremod.VanillaLiquidTransformer",
                 "com.dima16263690d.bleckshlng.coremod.WaterloggedCompatibilityTransformer",
                 "com.dima16263690d.bleckshlng.coremod.FluidRenderTransformer"
         };

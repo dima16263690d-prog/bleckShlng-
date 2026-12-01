@@ -6,6 +6,8 @@ import com.dima16263690d.bleckshlng.fluid.compatibility.Minecraft112FluidWorldAd
 
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.block.state.IBlockState;
+import net.minecraft.block.BlockStaticLiquid;
+import com.dima16263690d.bleckshlng.fluid.waterlogging.FluidTickScheduler;
 import net.minecraft.init.Blocks;
 import net.minecraft.world.World;
 
@@ -39,7 +41,13 @@ public final class ModernFluidEngine {
         }
 
         int delay = Math.max(1, state.getType().getTickDelay(adapter));
-        world.scheduleUpdate(blockPos, block, delay);
+        if (block instanceof BlockStaticLiquid) {
+            // Static 1.12.2 liquid blocks use updateTick for random lava fire
+            // ticks. Fluid simulation ticks use the persistent scheduler.
+            FluidTickScheduler.schedule(world, blockPos, delay);
+        } else {
+            world.scheduleUpdate(blockPos, block, delay);
+        }
         return true;
     }
 

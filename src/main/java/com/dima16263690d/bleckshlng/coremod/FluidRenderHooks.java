@@ -1,6 +1,7 @@
 package com.dima16263690d.bleckshlng.coremod;
 
 import net.minecraft.block.state.IBlockState;
+import net.minecraft.init.Blocks;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
@@ -21,7 +22,13 @@ public final class FluidRenderHooks {
     }
 
     public static boolean isModernLiquid(IBlockState state) {
-        return state != null && state.getBlock() instanceof IModernLiquidBlock;
+        if (state == null) {
+            return false;
+        }
+        net.minecraft.block.Block block = state.getBlock();
+        return block instanceof IModernLiquidBlock
+                || block == Blocks.WATER || block == Blocks.FLOWING_WATER
+                || block == Blocks.LAVA || block == Blocks.FLOWING_LAVA;
     }
 
     public static boolean renderModernLiquid(IBlockState state, BlockPos pos,

@@ -24,6 +24,7 @@ import com.dima16263690d.bleckshlng.fluid.waterlogging.IFluidWaterloggable;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockLiquid;
+import net.minecraft.block.BlockStaticLiquid;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
@@ -257,6 +258,7 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
             IFluidContainerAdapter container =
                     (IFluidContainerAdapter) host.getBlock();
             if (container.drainFluid(world, blockPos, host)) {
+                FluidTickScheduler.cancel(world, blockPos);
                 FluidNetwork.removeState(world, blockPos);
                 FluidShapeCalculator.invalidate(world, blockPos);
                 world.notifyNeighborsOfStateChange(blockPos, host.getBlock(), false);
@@ -398,6 +400,10 @@ public final class Minecraft112FluidWorldAdapter implements FluidWorld {
         // Native water/lava blocks keep their registry IDs and metadata for
         // old-world compatibility. They are only scheduler handles: their
         // updateTick methods are transformed to call ModernFluidEngine.
+        if (host.getBlock() instanceof BlockStaticLiquid) {
+            FluidTickScheduler.schedule(world, blockPos, safeDelay);
+            return;
+        }
         if (host.getBlock() instanceof BlockLiquid) {
             world.scheduleUpdate(blockPos, host.getBlock(), safeDelay);
             return;
